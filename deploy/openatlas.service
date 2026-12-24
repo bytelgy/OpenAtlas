@@ -1,0 +1,31 @@
+# Example systemd unit for a bare-metal Linux deployment.
+# Adjust paths/users, then copy to /etc/systemd/system/openatlas.service and run:
+#   systemctl daemon-reload && systemctl enable --now openatlas
+#
+# The app binds loopback only; expose it through Caddy/Nginx with HTTPS.
+[Unit]
+Description=OpenAtlas - self-hosted GitHub project atlas
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=openatlas
+Group=openatlas
+WorkingDirectory=/var/lib/openatlas
+ExecStart=/opt/openatlas/openatlas serve --data-dir /var/lib/openatlas --listen 127.0.0.1:8080
+Environment=OPENATLAS_DATA_DIR=/var/lib/openatlas
+Environment=OPENATLAS_ALLOWED_HOSTS=atlas.example.com
+# Optional: export a GitHub token in a root-owned env file to raise API rate limits.
+# EnvironmentFile=-/etc/openatlas/openatlas.env
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/openatlas
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
