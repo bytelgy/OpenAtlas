@@ -1,0 +1,30 @@
+# Build artifacts and runtime data
+/data/
+/logs/
+/backups/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.exe
+*.test
+/coverage.out
+/coverage.html
+/work/
+/dist-out/
+
+# Frontend
+web/node_modules/
+web/dist/
+
+# Local env/secrets
+.env
+*.local
+auth.json
+runtime.json
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
