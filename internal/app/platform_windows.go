@@ -7,10 +7,13 @@ import (
 	"errors"
 	"net"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"openatlas/internal/fileperm"
 )
 
 // listenLocalExclusive binds a local port with SO_EXCLUSIVEADDRUSE so another
@@ -47,25 +50,31 @@ func ShowFatal(title, message string) {
 	proc.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(c)), mbIconError|mbOK)
 }
 
-// acquireSingleInstance creates a session-local named mutex. If another instance
-// already owns it, already=true and the caller should reopen the existing URL.
-func acquireSingleInstance(dataDir string) (release func(), already bool, err error) {
-	name, err := windows.UTF16PtrFromString(`Local\OpenAtlas.SingleInstance`)
+// acquireDataDirLock takes an exclusive, non-shared handle on
+// <dataDir>/.openatlas.lock. Windows releases the handle automatically when the
+// process exits, so a crash never leaves a stale lock. The same lock guards
+// local, serve and maint modes for one data directory.
+func acquireDataDirLock(dataDir string) (release func(), already bool, err error) {
+	path := filepath.Join(dataDir, lockFileName)
+	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, false, err
 	}
-	handle, err := windows.CreateMutex(nil, false, name)
-	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		if handle != 0 {
-			_ = windows.CloseHandle(handle)
+	h, err := windows.CreateFile(
+		p,
+		windows.GENERIC_READ|windows.GENERIC_WRITE,
+		0, // no sharing: exclusive ownership
+		nil,
+		windows.OPEN_ALWAYS,
+		windows.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil {
+		if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+			return nil, true, nil
 		}
-		return nil, true, nil
-	}
-	if err != nil {
 		return nil, false, err
 	}
-	if handle == 0 {
-		return nil, false, errors.New("CreateMutex returned null handle")
-	}
-	return func() { _ = windows.CloseHandle(handle) }, false, nil
+	_ = fileperm.SecureFile(path)
+	return func() { _ = windows.CloseHandle(h) }, false, nil
 }

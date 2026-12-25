@@ -75,8 +75,8 @@ func TestResourceTypePriority(t *testing.T) {
 }
 
 func TestLabelsAndTaxonomy(t *testing.T) {
-	if len(Categories) != 11 {
-		t.Fatalf("expected 11 categories, got %d", len(Categories))
+	if len(Categories) != 19 {
+		t.Fatalf("expected 19 categories, got %d", len(Categories))
 	}
 	if len(ResourceTypes) != 6 {
 		t.Fatalf("expected 6 resource types, got %d", len(ResourceTypes))
@@ -84,8 +84,35 @@ func TestLabelsAndTaxonomy(t *testing.T) {
 	if CategoryLabel("ai") != "AI 与智能体" || CategoryLabel("unknown") != "其他项目" {
 		t.Fatalf("unexpected category labels")
 	}
-	if ResourceLabel("mcp") != "MCP 服务" || ResourceLabel("project") != "开源项目" || ResourceLabel("x") != "开源项目" {
+	if CategoryLabel("robotics") == "" || CategoryLabel("embedded") == "" || CategoryLabel("systems") == "" ||
+		CategoryLabel("games") == "" || CategoryLabel("engineering") == "" || CategoryLabel("gis") == "" ||
+		CategoryLabel("health") == "" || CategoryLabel("finance") == "" {
+		t.Fatalf("new domain category labels missing")
+	}
+	if !ValidCategory("robotics") || !ValidCategory("other") || ValidCategory("bogus") || ValidCategory("") {
+		t.Fatalf("ValidCategory mismatch")
+	}
+	if Categories[len(Categories)-1].ID != "other" {
+		t.Fatalf("other must be the last category")
+	}
+	if ResourceLabel("mcp") != "MCP 服务" || ResourceLabel("project") != "公开项目" || ResourceLabel("x") != "公开项目" {
 		t.Fatalf("unexpected resource labels")
+	}
+	// New domain classifier coverage.
+	domainCases := []struct{ name string; topics []string; desc, lang, want string }{
+		{"ros2-nav", []string{"ros2", "robotics", "slam"}, "Robot navigation stack for ROS 2", "C++", "robotics"},
+		{"stm32-hal", []string{"embedded", "stm32", "firmware"}, "Embedded firmware drivers for STM32", "C", "embedded"},
+		{"openwrt-pkg", []string{"openwrt", "networking"}, "OpenWrt package feed and router networking tools", "Shell", "systems"},
+		{"godot-rogue", []string{"godot", "game-development", "gamedev"}, "A roguelike game built with the Godot game engine", "GDScript", "games"},
+		{"kicad-symbols", []string{"kicad", "eda", "pcb"}, "KiCad schematic symbols and PCB footprints", "", "engineering"},
+		{"qgis-plugin", []string{"qgis", "gis", "geospatial"}, "QGIS plugin for geospatial analysis and maps", "Python", "gis"},
+		{"dicom-viewer", []string{"dicom", "medical", "healthcare"}, "Medical imaging DICOM viewer for clinical use", "TypeScript", "health"},
+		{"trading-engine", []string{"fintech", "trading", "finance"}, "Algorithmic trading engine and backtesting for quantitative finance", "Python", "finance"},
+	}
+	for _, tc := range domainCases {
+		if got := ClassifyCategory(tc.name, tc.topics, tc.desc, tc.lang); got != tc.want {
+			t.Errorf("ClassifyCategory(%s)=%q want %q scores=%v", tc.name, got, tc.want, CategoryScores(tc.name, tc.topics, tc.desc, tc.lang))
+		}
 	}
 	// Priority order is part of the product contract.
 	wantOrder := []string{"mcp", "skill", "agent", "plugin", "prompt", "project"}

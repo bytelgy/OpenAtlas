@@ -13,11 +13,13 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"openatlas/internal/classifier"
 	"openatlas/internal/collector"
 	"openatlas/internal/database"
 	"openatlas/internal/github"
@@ -40,12 +42,22 @@ type Config struct {
 	WebFS        fs.FS // rooted at built web dist (index.html at root)
 	Auth         *AuthConfig
 	LocalToken   string
+	// ControlToken authorises the local-only reopen endpoint that lets a second
+	// launch of the desktop app ask the running instance for a fresh one-time
+	// launch URL without exposing the launch token itself in runtime.json.
+	ControlToken string
+	// LaunchTokenTTL bounds the validity of an issued one-time launch token.
+	LaunchTokenTTL time.Duration
 	AllowedHosts []string
 	CookieSecure bool
 	TrustProxy   bool
+	// TrustedProxyCIDRs restricts which direct peers may supply forwarded
+	// headers when TrustProxy is enabled. Empty means loopback + private ranges.
+	TrustedProxyCIDRs []string
 	SessionTTL   time.Duration
 	MaxRepos     int
 	DBSoftLimit  int64
+	TotalBudget  int64
 	CollectorOptions collector.Options
 	GitHubClient *github.Client
 	SchedulerEnabled bool
@@ -62,11 +74,21 @@ type Server struct {
 	logger   *log.Logger
 	now      func() time.Time
 
-	mu          sync.Mutex
-	syncRunning bool
-	bgCtx       context.Context
-	bgCancel    context.CancelFunc
-	wg          sync.WaitGroup
+	mu             sync.Mutex
+	syncRunning    bool
+	maintRunning   bool
+	bgCtx          context.Context
+	bgCancel       context.CancelFunc
+	wg             sync.WaitGroup
+
+	launchMu       sync.Mutex
+	launchTokens   map[string]time.Time
+	launchTokenTTL time.Duration
+	controlToken   string
+	trustedProxies []*net.IPNet
+	// loginSem serialises Argon2id password checks so concurrent login attempts
+	// cannot multiply the 64 MiB memory cost per request.
+	loginSem chan struct{}
 
 	shutdownCh   chan string
 	shutdownOnce sync.Once
@@ -83,7 +105,7 @@ func New(cfg Config, store *database.Store) (*Server, error) {
 		return nil, fmt.Errorf("unknown mode %q", cfg.Mode)
 	}
 	if cfg.Version == "" {
-		cfg.Version = "1.0.0-rc1"
+		cfg.Version = "1.0.0-rc2"
 	}
 	if cfg.SessionTTL <= 0 {
 		cfg.SessionTTL = 24 * time.Hour
@@ -96,6 +118,12 @@ func New(cfg Config, store *database.Store) (*Server, error) {
 	}
 	if cfg.DBSoftLimit <= 0 {
 		cfg.DBSoftLimit = 700 * 1024 * 1024
+	}
+	if cfg.TotalBudget <= 0 {
+		cfg.TotalBudget = database.DefaultTotalBudgetBytes
+	}
+	if cfg.LaunchTokenTTL <= 0 {
+		cfg.LaunchTokenTTL = 10 * time.Minute
 	}
 	if cfg.Mode == ModeLocal && strings.TrimSpace(cfg.LocalToken) == "" {
 		return nil, errors.New("local mode requires a launch token")
@@ -119,9 +147,90 @@ func New(cfg Config, store *database.Store) (*Server, error) {
 		limiter: NewLoginLimiter(5, 5*time.Minute, 5*time.Minute),
 		logger: logger, now: nowFn,
 		bgCtx: ctx, bgCancel: cancel,
+		launchTokens: map[string]time.Time{}, launchTokenTTL: cfg.LaunchTokenTTL,
+		controlToken: cfg.ControlToken,
+		loginSem: make(chan struct{}, 1),
 		shutdownCh: make(chan string, 1),
 	}
+	if cfg.Mode == ModeLocal {
+		s.launchTokens[cfg.LocalToken] = nowFn().Add(cfg.LaunchTokenTTL)
+	}
+	for _, raw := range cfg.TrustedProxyCIDRs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if !strings.Contains(raw, "/") {
+			if ip := net.ParseIP(raw); ip != nil {
+				if ip.To4() != nil {
+					raw += "/32"
+				} else {
+					raw += "/128"
+				}
+			}
+		}
+		_, ipnet, err := net.ParseCIDR(raw)
+		if err != nil {
+			logger.Printf("ignoring invalid trusted proxy CIDR %q: %v", raw, err)
+			continue
+		}
+		s.trustedProxies = append(s.trustedProxies, ipnet)
+	}
 	return s, nil
+}
+
+// IssueLaunchToken creates a fresh single-use launch token (valid for
+// LaunchTokenTTL) and returns it. Used by the local app shell to open the UI.
+func (s *Server) IssueLaunchToken() (string, error) {
+	tok, err := randomToken(32)
+	if err != nil {
+		return "", err
+	}
+	now := s.now()
+	s.launchMu.Lock()
+	for t, exp := range s.launchTokens {
+		if !now.Before(exp) {
+			delete(s.launchTokens, t)
+		}
+	}
+	// Keep the live token map bounded; evict the soonest-expiring extra tokens.
+	for len(s.launchTokens) >= 16 {
+		var oldest string
+		var oldestExp time.Time
+		for t, exp := range s.launchTokens {
+			if oldest == "" || exp.Before(oldestExp) {
+				oldest, oldestExp = t, exp
+			}
+		}
+		if oldest == "" {
+			break
+		}
+		delete(s.launchTokens, oldest)
+	}
+	s.launchTokens[tok] = now.Add(s.launchTokenTTL)
+	s.launchMu.Unlock()
+	return tok, nil
+}
+
+// consumeLaunchToken validates and atomically invalidates a one-time token.
+func (s *Server) consumeLaunchToken(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	now := s.now()
+	s.launchMu.Lock()
+	defer s.launchMu.Unlock()
+	for tok, exp := range s.launchTokens {
+		if !now.Before(exp) {
+			delete(s.launchTokens, tok)
+			continue
+		}
+		if constantTimeEqual(raw, tok) {
+			delete(s.launchTokens, tok)
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) Store() *database.Store { return s.store }
@@ -199,9 +308,12 @@ func (s *Server) schedulerTick() {
 		return
 	}
 	s.mu.Lock()
-	running := s.syncRunning
+	running := s.syncRunning || s.maintRunning
 	s.mu.Unlock()
 	if running {
+		return
+	}
+	if blocked, _, _ := s.store.StorageBlocked(); blocked {
 		return
 	}
 	now := s.now().UTC()
@@ -246,8 +358,11 @@ func (s *Server) schedulerTick() {
 
 // StartSync launches an asynchronous collector run and returns its sync_runs id.
 func (s *Server) StartSync(trigger string) (int64, error) {
+	if blocked, _, _ := s.store.StorageBlocked(); blocked {
+		return 0, database.ErrStorageBlocked
+	}
 	s.mu.Lock()
-	if s.syncRunning {
+	if s.syncRunning || s.maintRunning {
 		s.mu.Unlock()
 		return 0, ErrSyncInProgress
 	}
@@ -313,6 +428,60 @@ func (s *Server) syncIsRunning() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.syncRunning
+}
+
+func (s *Server) maintenanceIsRunning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.maintRunning
+}
+
+// RunMaintenance executes storage maintenance synchronously (prune, budget
+// enforcement, backup, optimize) and returns the report. It refuses to run
+// while a sync is active so the two cannot race on trimming or backups.
+func (s *Server) RunMaintenance() (model.MaintenanceReport, error) {
+	s.mu.Lock()
+	if s.syncRunning || s.maintRunning {
+		s.mu.Unlock()
+		return model.MaintenanceReport{}, ErrSyncInProgress
+	}
+	if s.bgCtx.Err() != nil {
+		s.mu.Unlock()
+		return model.MaintenanceReport{}, errors.New("server is closing")
+	}
+	s.maintRunning = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.maintRunning = false
+		s.mu.Unlock()
+	}()
+
+	opts := s.cfg.CollectorOptions
+	dataDir := opts.DataDir
+	if dataDir == "" {
+		dataDir = filepath.Dir(s.store.Path())
+	}
+	backupDir := opts.BackupDir
+	if backupDir == "" {
+		backupDir = filepath.Join(dataDir, "backups")
+	}
+	report, err := s.store.Maintain(database.MaintainOptions{
+		DataDir:         dataDir,
+		MaxRepos:        s.cfg.MaxRepos,
+		TotalBudget:     s.cfg.TotalBudget,
+		DBSoftLimit:     s.cfg.DBSoftLimit,
+		BackupDir:       backupDir,
+		BackupKeep:      opts.BackupKeep,
+		SyncKeep:        opts.SyncKeep,
+		MinCategoryKeep: opts.MinCategoryKeep,
+		RunBackup:       true,
+		RunOptimize:     true,
+	})
+	if err != nil {
+		return report, err
+	}
+	return report, nil
 }
 
 // ---------- HTTP plumbing ----------
@@ -408,29 +577,64 @@ func (s *Server) hostAllowed(rawHost string) bool {
 	if s.cfg.Mode == ModeLocal {
 		return host == "127.0.0.1" || host == "localhost"
 	}
-	// Server mode: loopback and IP literals are always allowed (direct IP deployment).
-	if host == "localhost" || host == "127.0.0.1" || host == "::1" || net.ParseIP(host) != nil {
+	isLoopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
+	// Loopback Host names stay allowed in server mode for in-host health checks.
+	if isLoopback {
 		return true
 	}
-	if len(s.cfg.AllowedHosts) == 0 {
-		return false
-	}
+	matchedConfigured := false
 	for _, pat := range s.cfg.AllowedHosts {
 		p := hostOnly(pat)
 		if p == "" {
 			continue
 		}
 		if host == p {
-			return true
+			matchedConfigured = true
+			break
 		}
 		if strings.HasPrefix(p, "*.") {
 			suffix := p[1:] // ".example.com"
 			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
-				return true
+				matchedConfigured = true
+				break
 			}
 		}
 	}
-	return false
+	if len(s.cfg.AllowedHosts) > 0 {
+		// With an explicit host allowlist, IP literals are only accepted when
+		// listed in it; otherwise the Host header could bypass the whitelist.
+		return matchedConfigured
+	}
+	// No allowlist configured: direct-IP deployment is permitted.
+	return net.ParseIP(host) != nil
+}
+
+// clientPeerIP returns the direct TCP peer address.
+func clientPeerIP(r *http.Request) net.IP {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return net.ParseIP(strings.Trim(host, "[]"))
+}
+
+// proxyTrusted reports whether forwarded headers may be trusted for this
+// request. Only when TrustProxy is enabled in server mode and the direct peer
+// is loopback, private, or in an explicitly configured trusted proxy CIDR.
+func (s *Server) proxyTrusted(r *http.Request) bool {
+	if s.cfg.Mode != ModeServer || !s.cfg.TrustProxy {
+		return false
+	}
+	ip := clientPeerIP(r)
+	if ip == nil {
+		return false
+	}
+	for _, n := range s.trustedProxies {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return ip.IsLoopback() || ip.IsPrivate()
 }
 
 func isUnsafeMethod(m string) bool {
@@ -456,7 +660,7 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 	proto := "http"
 	if r.TLS != nil {
 		proto = "https"
-	} else if s.cfg.TrustProxy {
+	} else if s.proxyTrusted(r) {
 		xfp := r.Header.Get("X-Forwarded-Proto")
 		if i := strings.Index(xfp, ","); i >= 0 {
 			xfp = xfp[:i]
@@ -537,6 +741,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/sync/status":
 		if !requireMethod(sw, r, http.MethodGet) { return }
 		s.withAuth(sw, r, true, s.handleSyncStatus)
+	case p == "/api/maintenance":
+		if !requireMethod(sw, r, http.MethodPost) { return }
+		s.withAuth(sw, r, true, s.handleMaintenance)
+	case p == "/api/app/reopen":
+		if !requireMethod(sw, r, http.MethodPost) { return }
+		s.handleReopen(sw, r)
 	case p == "/api/app/shutdown":
 		if !requireMethod(sw, r, http.MethodPost) { return }
 		s.withAuth(sw, r, true, s.handleShutdown)
@@ -653,7 +863,7 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func (s *Server) clientIP(r *http.Request) string {
-	if s.cfg.Mode == ModeServer && s.cfg.TrustProxy {
+	if s.proxyTrusted(r) {
 		xff := r.Header.Get("X-Forwarded-For")
 		if xff != "" {
 			parts := strings.Split(xff, ",")
@@ -664,9 +874,8 @@ func (s *Server) clientIP(r *http.Request) string {
 			}
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
-		return host
+	if ip := clientPeerIP(r); ip != nil {
+		return ip.String()
 	}
 	return r.RemoteAddr
 }
@@ -685,7 +894,7 @@ func (s *Server) handleAuthLocal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := r.URL.Query().Get("token")
-	if token == "" || !constantTimeEqual(token, s.cfg.LocalToken) {
+	if !s.consumeLaunchToken(token) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "无效的启动令牌")
 		return
 	}
@@ -715,7 +924,7 @@ func (s *Server) handleAuthLocalAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		token = body.Token
 	}
-	if token == "" || !constantTimeEqual(token, s.cfg.LocalToken) {
+	if token == "" || !s.consumeLaunchToken(token) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "无效的启动令牌")
 		return
 	}
@@ -755,6 +964,18 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(body.Username) > 128 || len(body.Password) > 512 {
 		writeError(w, http.StatusBadRequest, "invalid_request", "请求参数过长")
+		return
+	}
+	// Serialise Argon2id verification (64 MiB per call) with a short bounded
+	// wait so concurrent login requests cannot exhaust memory.
+	select {
+	case s.loginSem <- struct{}{}:
+		defer func() { <-s.loginSem }()
+	case <-r.Context().Done():
+		return
+	case <-time.After(3 * time.Second):
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "login_busy", "登录请求过多，请稍后再试")
 		return
 	}
 	if !s.cfg.Auth.CheckCredentials(body.Username, body.Password) {
@@ -818,19 +1039,11 @@ func parseIntParam(raw, name string, def, min, max int64) (int64, error) {
 }
 
 func isValidCategory(v string) bool {
-	switch v {
-	case "ai", "devtools", "web", "infra", "data", "security", "mobile", "automation", "media", "science", "other":
-		return true
-	}
-	return false
+	return classifier.ValidCategory(v)
 }
 
 func isValidResourceType(v string) bool {
-	switch v {
-	case "mcp", "skill", "agent", "plugin", "prompt", "project":
-		return true
-	}
-	return false
+	return classifier.ValidResourceType(v)
 }
 
 func parseListQuery(r *http.Request) (model.ListQuery, error) {
@@ -859,6 +1072,24 @@ func parseListQuery(r *http.Request) (model.ListQuery, error) {
 	language := strings.TrimSpace(vals.Get("language"))
 	if len([]rune(language)) > 60 {
 		return model.ListQuery{}, errors.New("language must be at most 60 characters")
+	}
+	license := strings.TrimSpace(vals.Get("license"))
+	if len([]rune(license)) > 64 {
+		return model.ListQuery{}, errors.New("license must be at most 64 characters")
+	}
+	for _, r := range license {
+		if r < 0x20 || r == 0x7f {
+			return model.ListQuery{}, errors.New("license contains control characters")
+		}
+	}
+	fork := strings.TrimSpace(vals.Get("fork"))
+	if fork == "" {
+		fork = "exclude"
+	}
+	switch fork {
+	case "exclude", "include", "only":
+	default:
+		return model.ListQuery{}, errors.New("fork must be exclude, include or only")
 	}
 	minStars, err := parseIntParam(vals.Get("min_stars"), "min_stars", 0, 0, 10_000_000)
 	if err != nil {
@@ -911,6 +1142,7 @@ func parseListQuery(r *http.Request) (model.ListQuery, error) {
 	}
 	return model.ListQuery{
 		Q: q, Category: category, ResourceType: resourceType, Language: language,
+		License: license, Fork: fork,
 		MinStars: minStars, UpdatedDays: updatedDays, Archived: archived, Favorite: favorite,
 		Sort: sortBy, Page: int(page64), PageSize: int(pageSize64),
 	}, nil
@@ -987,6 +1219,14 @@ func (s *Server) routeRepo(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusNotFound, "not_found", "项目不存在")
 				return
 			}
+			if errors.Is(err, database.ErrStorageBlocked) {
+				_, reason, _ := s.store.StorageBlocked()
+				if reason == "" {
+					reason = "存储空间已超过预算上限，请先清理或手动维护"
+				}
+				writeError(w, http.StatusInsufficientStorage, "storage_blocked", reason)
+				return
+			}
 			if err != nil {
 				s.logger.Printf("set favorite error: %v", err)
 				writeError(w, http.StatusInternalServerError, "internal_error", "更新收藏失败")
@@ -1012,23 +1252,72 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request, sess *Sessio
 		writeError(w, http.StatusInternalServerError, "internal_error", "读取筛选项失败")
 		return
 	}
+	licenses, err := s.store.LicenseFacets()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "读取许可证筛选项失败")
+		return
+	}
 	last, err := s.store.LastSyncRun()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "读取同步状态失败")
 		return
 	}
+	lastSuccess, err := s.store.LastSuccessSyncRun()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "读取同步状态失败")
+		return
+	}
+	seedAt, err := s.store.SeedGeneratedAt()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "读取种子信息失败")
+		return
+	}
+	dataDir := s.cfg.CollectorOptions.DataDir
+	if dataDir == "" {
+		dataDir = filepath.Dir(s.store.Path())
+	}
+	storage, err := s.store.StorageStatus(dataDir, s.cfg.MaxRepos, s.cfg.TotalBudget, s.cfg.DBSoftLimit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "读取存储状态失败")
+		return
+	}
+	blocked, _, _ := s.store.StorageBlocked()
 	meta := model.Meta{
 		Version: s.cfg.Version, Mode: s.cfg.Mode, TotalRepos: total, FavoriteCount: favs,
-		DBBytes: s.store.MainFileSize(), DBSoftLimit: s.cfg.DBSoftLimit, MaxRepos: s.cfg.MaxRepos,
-		Categories: cats, ResourceTypes: rts, Languages: langs, LastSync: last,
+		DBBytes: storage.DBBytes, DBSoftLimit: s.cfg.DBSoftLimit, MaxRepos: s.cfg.MaxRepos,
+		Categories: cats, ResourceTypes: rts, Languages: langs, Licenses: licenses,
+		LastSync: last, LastSuccess: lastSuccess, SeedGeneratedAt: seedAt,
+		Storage: storage, MaintenanceRunning: s.maintenanceIsRunning(),
 		SyncRunning: s.syncIsRunning(), ServerTime: s.now().UTC().Format(time.RFC3339),
-		Features: model.MetaFeatures{LocalShutdown: s.cfg.Mode == ModeLocal, CanSync: true},
+		Features: model.MetaFeatures{LocalShutdown: s.cfg.Mode == ModeLocal, CanSync: !blocked},
 	}
 	writeJSON(w, http.StatusOK, meta)
 }
 
+func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request, sess *Session) {
+	report, err := s.RunMaintenance()
+	if errors.Is(err, ErrSyncInProgress) {
+		writeError(w, http.StatusConflict, "sync_in_progress", "同步任务正在运行，请稍后再执行维护")
+		return
+	}
+	if err != nil {
+		s.logger.Printf("maintenance error: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "维护任务失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
 func (s *Server) handleSyncStart(w http.ResponseWriter, r *http.Request, sess *Session) {
 	id, err := s.StartSync("manual")
+	if errors.Is(err, database.ErrStorageBlocked) {
+		_, reason, _ := s.store.StorageBlocked()
+		if reason == "" {
+			reason = "存储空间已超过预算上限，请先清理或手动维护"
+		}
+		writeError(w, http.StatusInsufficientStorage, "storage_blocked", reason)
+		return
+	}
 	if errors.Is(err, ErrSyncInProgress) {
 		writeError(w, http.StatusConflict, "sync_in_progress", "已有同步任务正在运行")
 		return
@@ -1051,15 +1340,46 @@ func (s *Server) handleSyncStatus(w http.ResponseWriter, r *http.Request, sess *
 		writeError(w, http.StatusInternalServerError, "internal_error", "读取同步状态失败")
 		return
 	}
-	var ls any
-	if lastSuccess != nil {
-		ls = map[string]any{"id": lastSuccess.ID, "finished_at": lastSuccess.FinishedAt}
-	}
 	var runVal any
 	if run != nil {
 		runVal = run
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"running": s.syncIsRunning(), "run": runVal, "last_success": ls})
+	var lsVal any
+	if lastSuccess != nil {
+		lsVal = lastSuccess
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"running": s.syncIsRunning(), "maintenance_running": s.maintenanceIsRunning(),
+		"run": runVal, "last_success": lsVal,
+	})
+}
+
+// handleReopen lets a second local launch of the desktop app ask the already
+// running instance for a fresh one-time login URL. It requires the per-run
+// control token (stored in runtime.json, separate from launch tokens).
+func (s *Server) handleReopen(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Mode != ModeLocal {
+		writeError(w, http.StatusNotFound, "not_found", "接口不存在")
+		return
+	}
+	if s.controlToken == "" {
+		writeError(w, http.StatusForbidden, "forbidden", "未配置控制令牌")
+		return
+	}
+	provided := r.Header.Get("X-OpenAtlas-Control")
+	if provided == "" || !constantTimeEqual(provided, s.controlToken) {
+		writeError(w, http.StatusForbidden, "forbidden", "无效的控制令牌")
+		return
+	}
+	tok, err := s.IssueLaunchToken()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "无法生成启动令牌")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"login_url": "/auth/local?token=" + url.QueryEscape(tok),
+		"expires_in_seconds": int(s.launchTokenTTL.Seconds()),
+	})
 }
 
 func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request, sess *Session) {

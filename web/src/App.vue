@@ -12,11 +12,12 @@ import {
   logout,
   probeAuthMode,
   requestShutdown,
+  runMaintenance,
   setCsrfToken,
   startSync,
   setFavorite,
 } from './api'
-import type { ArchivedKey, Meta, QueryState, Repo, SessionInfo, SortKey, SyncRun, SyncStatusResponse } from './types'
+import type { ArchivedKey, ForkKey, Meta, QueryState, Repo, SessionInfo, SortKey, SyncRun, SyncStatusResponse } from './types'
 import { formatBytes, formatDateTime } from './format'
 
 type Phase = 'boot' | 'login' | 'local-token' | 'ready' | 'shutting' | 'shutdown'
@@ -32,8 +33,9 @@ interface QuickFilter {
   value: string
 }
 
-const CATEGORY_IDS = ['ai', 'devtools', 'web', 'infra', 'data', 'security', 'mobile', 'automation', 'media', 'science', 'other']
-const RESOURCE_IDS = ['mcp', 'skill', 'agent', 'plugin', 'prompt', 'project']
+// Categories and resource types come from /api/meta (backend classifier is the
+// single source of truth); these slug checks only guard URL query parameters.
+const SLUG_RE = /^[a-z0-9_-]{1,32}$/
 const STARS_STEPS = [0, 100, 1000, 5000, 10000]
 const UPDATED_STEPS = [0, 1, 7, 30, 90, 365]
 const SORT_KEYS: SortKey[] = ['relevance', 'stars', 'pushed', 'name']
@@ -43,9 +45,11 @@ const DEFAULT_QUERY: QueryState = {
   category: '',
   resource_type: '',
   language: '',
+  license: '',
   min_stars: 0,
   updated_days: 0,
   archived: 'exclude',
+  fork: 'exclude',
   favorite: false,
   sort: 'relevance',
   page: 1,
@@ -55,10 +59,12 @@ const DEFAULT_QUERY: QueryState = {
 const QUICK_FILTERS: QuickFilter[] = [
   { label: 'MCP 服务', key: 'resource_type', value: 'mcp' },
   { label: 'Agent 智能体', key: 'resource_type', value: 'agent' },
-  { label: 'Claude Skill', key: 'resource_type', value: 'skill' },
+  { label: '机器人', key: 'category', value: 'robotics' },
+  { label: '嵌入式', key: 'category', value: 'embedded' },
+  { label: '系统与网络', key: 'category', value: 'systems' },
+  { label: '工业工程', key: 'category', value: 'engineering' },
+  { label: 'GIS 测绘', key: 'category', value: 'gis' },
   { label: '开发工具', key: 'category', value: 'devtools' },
-  { label: '云原生', key: 'category', value: 'infra' },
-  { label: '自动化', key: 'category', value: 'automation' },
 ]
 
 function parseQueryFromURL(): QueryState {
@@ -67,9 +73,12 @@ function parseQueryFromURL(): QueryState {
   const str = (k: string): string => (p.get(k) ?? '').trim()
   const qv = str('q').slice(0, 200)
   if (qv) q.q = qv
-  if (CATEGORY_IDS.includes(str('category'))) q.category = str('category')
-  if (RESOURCE_IDS.includes(str('resource_type'))) q.resource_type = str('resource_type')
+  if (SLUG_RE.test(str('category'))) q.category = str('category')
+  if (SLUG_RE.test(str('resource_type'))) q.resource_type = str('resource_type')
   q.language = str('language').slice(0, 60)
+  q.license = str('license').slice(0, 64)
+  const fork = str('fork')
+  if (fork === 'include' || fork === 'only') q.fork = fork as ForkKey
   const stars = Number.parseInt(str('min_stars'), 10)
   if (STARS_STEPS.includes(stars)) q.min_stars = stars
   const days = Number.parseInt(str('updated_days'), 10)
@@ -90,8 +99,9 @@ const meta = ref<Meta | null>(null)
 const syncState = reactive<{
   running: boolean
   run: SyncRun | null
-  lastSuccess: { id: number; finished_at: string } | null
+  lastSuccess: SyncRun | null
 }>({ running: false, run: null, lastSuccess: null })
+const maintenanceBusy = ref(false)
 
 const query = reactive<QueryState>(parseQueryFromURL())
 const searchInput = ref(query.q)
@@ -130,6 +140,7 @@ function dismissToast(id: number): void {
 const categories = computed(() => meta.value?.categories ?? [])
 const resourceTypes = computed(() => meta.value?.resource_types ?? [])
 const languages = computed(() => meta.value?.languages ?? [])
+const licenses = computed(() => meta.value?.licenses ?? [])
 
 const activeFilterCount = computed(() => {
   let n = 0
@@ -137,9 +148,11 @@ const activeFilterCount = computed(() => {
   if (query.category) n++
   if (query.resource_type) n++
   if (query.language) n++
+  if (query.license) n++
   if (query.min_stars > 0) n++
   if (query.updated_days > 0) n++
   if (query.archived !== 'exclude') n++
+  if (query.fork !== 'exclude') n++
   if (query.favorite) n++
   return n
 })
@@ -158,9 +171,31 @@ const summarySecondary = computed(() => {
 })
 
 const lastSyncText = computed(() => {
-  const iso = syncState.lastSuccess?.finished_at || meta.value?.last_sync?.finished_at || ''
-  if (!iso) return '尚未同步'
-  return formatDateTime(iso)
+  const successIso = meta.value?.last_success?.finished_at || syncState.lastSuccess?.finished_at || ''
+  if (successIso) return formatDateTime(successIso)
+  const seed = meta.value?.seed_generated_at || ''
+  if (seed) return `内置种子快照（${formatDateOnly(seed)}），尚未在线同步`
+  return '尚未同步'
+})
+
+const lastAttemptText = computed(() => {
+  const run = syncState.run || meta.value?.last_sync
+  if (!run || run.status === 'success' || run.status === 'running' || !run.finished_at) return ''
+  return `最近尝试：${formatDateTime(run.finished_at)}（${statusLabel(run.status)}）`
+})
+
+function formatDateOnly(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const storageBlocked = computed(() => !!meta.value?.storage?.blocked)
+const storageGuardText = computed(() => meta.value?.storage?.block_reason || '存储空间已超过预算，已暂停写入与同步；请执行存储维护。')
+
+const maintenanceLabel = computed(() => {
+  if (maintenanceBusy.value || meta.value?.maintenance_running) return '维护中…'
+  return '存储维护'
 })
 
 const syncPercent = computed(() => {
@@ -208,9 +243,11 @@ function syncURL(): void {
   if (query.category) p.set('category', query.category)
   if (query.resource_type) p.set('resource_type', query.resource_type)
   if (query.language) p.set('language', query.language)
+  if (query.license) p.set('license', query.license)
   if (query.min_stars > 0) p.set('min_stars', String(query.min_stars))
   if (query.updated_days > 0) p.set('updated_days', String(query.updated_days))
   if (query.archived !== 'exclude') p.set('archived', query.archived)
+  if (query.fork !== 'exclude') p.set('fork', query.fork)
   if (query.favorite) p.set('favorite', '1')
   if (query.sort !== 'relevance') p.set('sort', query.sort)
   if (query.page > 1) p.set('page', String(query.page))
@@ -458,7 +495,7 @@ async function pollSync(): Promise<void> {
 }
 
 async function triggerSync(): Promise<void> {
-  if (syncState.running) return
+  if (syncState.running || maintenanceBusy.value) return
   try {
     await startSync()
     syncState.running = true
@@ -479,6 +516,30 @@ async function triggerSync(): Promise<void> {
       }
     }
     addToast('error', err instanceof Error ? err.message : '启动同步失败')
+  }
+}
+
+async function triggerMaintenance(): Promise<void> {
+  if (maintenanceBusy.value || syncState.running) return
+  maintenanceBusy.value = true
+  try {
+    const rep = await runMaintenance()
+    if (rep.status === 'blocked') {
+      addToast('error', `存储仍超过预算：${rep.block_reason || '请检查数据目录中的备份/日志等文件'}`)
+    } else if (rep.status === 'warning') {
+      addToast('info', `维护完成（有提醒）：清理 ${rep.repos_trimmed + rep.soft_limit_removed} 条记录，当前占用 ${formatBytes(rep.total_bytes_after)}`)
+    } else {
+      addToast('success', `维护完成：清理 ${rep.repos_trimmed + rep.soft_limit_removed} 条记录，当前占用 ${formatBytes(rep.total_bytes_after)} / 预算 ${formatBytes(rep.budget_bytes)}`)
+    }
+    await Promise.all([loadMeta(true), loadRepos({ silent: true }), refreshSyncStatus()])
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      await handleUnauthorized()
+      return
+    }
+    addToast('error', err instanceof Error ? err.message : '维护失败')
+  } finally {
+    maintenanceBusy.value = false
   }
 }
 
@@ -619,7 +680,11 @@ onBeforeUnmount(() => {
           </a>
           <div class="topbar-actions">
             <span v-if="syncState.running" class="sync-progress" aria-live="polite">{{ syncButtonLabel }}</span>
-            <button type="button" class="top-btn" :disabled="syncState.running || meta?.features.can_sync === false" data-testid="sync-button" @click="triggerSync">
+            <button type="button" class="top-btn" :disabled="syncState.running || maintenanceBusy || meta?.maintenance_running" data-testid="maintenance-button" @click="triggerMaintenance">
+              <svg viewBox="0 0 24 24" class="icon" :class="{ spin: maintenanceBusy || meta?.maintenance_running }" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              <span>{{ maintenanceLabel }}</span>
+            </button>
+            <button type="button" class="top-btn" :disabled="syncState.running || maintenanceBusy || meta?.maintenance_running || meta?.features.can_sync === false" data-testid="sync-button" @click="triggerSync">
               <svg viewBox="0 0 24 24" class="icon" :class="{ spin: syncState.running }" aria-hidden="true"><path d="M20 12a8 8 0 10-2.6 5.9M20 5v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span>{{ syncState.running ? '同步中' : '同步数据' }}</span>
             </button>
@@ -639,6 +704,10 @@ onBeforeUnmount(() => {
       </header>
 
       <main class="page">
+        <div v-if="storageBlocked" class="error-banner storage-banner" role="alert" data-testid="storage-blocked-banner">
+          <span><strong>写入保护已启用：</strong>{{ storageGuardText }}</span>
+          <button type="button" class="ghost-btn" :disabled="maintenanceBusy || syncState.running" @click="triggerMaintenance">立即清理与维护</button>
+        </div>
         <section class="hero">
           <div class="hero-kicker"><span class="pulse-dot"></span>免费 · 开源 · 个人自部署</div>
           <h1>发现值得一用的<span class="grad-text">开源项目</span></h1>
@@ -730,6 +799,21 @@ onBeforeUnmount(() => {
               </select>
             </label>
             <label class="select-wrap">
+              <span class="select-label">许可证</span>
+              <select v-model="query.license" data-testid="filter-license" @change="applyFilters">
+                <option value="">全部</option>
+                <option v-for="l in licenses" :key="l.value" :value="l.value">{{ l.label || l.value }}（{{ l.count }}）</option>
+              </select>
+            </label>
+            <label class="select-wrap">
+              <span class="select-label">Fork</span>
+              <select v-model="query.fork" data-testid="filter-fork" @change="applyFilters">
+                <option value="exclude">排除 Fork</option>
+                <option value="include">包含 Fork</option>
+                <option value="only">仅 Fork</option>
+              </select>
+            </label>
+            <label class="select-wrap">
               <span class="select-label">归档状态</span>
               <select v-model="query.archived" @change="applyFilters">
                 <option value="exclude">排除归档</option>
@@ -770,7 +854,10 @@ onBeforeUnmount(() => {
               <strong>{{ summaryPrimary }}</strong>
               <span v-if="summarySecondary" class="summary-secondary">{{ summarySecondary }}</span>
             </div>
-            <div class="results-updated">上次成功同步：{{ lastSyncText }}</div>
+            <div class="results-updated">
+              <span data-testid="last-sync-text">最近成功同步：{{ lastSyncText }}</span>
+              <span v-if="lastAttemptText" class="summary-secondary" data-testid="last-attempt-text">{{ lastAttemptText }}</span>
+            </div>
           </div>
 
           <div v-if="listError" class="error-banner" role="alert">
@@ -825,11 +912,12 @@ onBeforeUnmount(() => {
 
         <footer class="footer">
           <div class="footer-main">
-            <span class="footer-brand">OpenAtlas <span class="footer-ver">v{{ meta?.version || session?.version || '1.0.0-rc1' }}</span></span>
+            <span class="footer-brand">OpenAtlas <span class="footer-ver">v{{ meta?.version || session?.version || '1.0.0-rc2' }}</span></span>
             <span>免费开源 · 数据来自 GitHub 公共 API · 不托管、不执行、不测试任何第三方项目</span>
           </div>
           <div v-if="meta" class="footer-meta">
-            <span>本地数据库 {{ dbUsageText }}</span>
+            <span data-testid="storage-usage">数据占用 {{ formatBytes(meta.storage.total_bytes) }} / 总预算 {{ formatBytes(meta.storage.budget_bytes) }}</span>
+            <span>数据库 {{ dbUsageText }}</span>
             <span>收录上限 {{ meta.max_repos.toLocaleString() }} 个项目</span>
             <span>{{ meta.mode === 'local' ? '本地模式 · 仅本机可访问' : '服务器模式 · 远程安全访问' }}</span>
           </div>

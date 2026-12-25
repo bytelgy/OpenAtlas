@@ -54,6 +54,11 @@ WorkingDirectory=$DATA_DIR
 ExecStart=$BIN serve --data-dir $DATA_DIR --listen 127.0.0.1:8080
 Environment=OPENATLAS_DATA_DIR=$DATA_DIR
 Environment=OPENATLAS_ALLOWED_HOSTS=${DOMAIN:-localhost}
+Environment=OPENATLAS_TRUST_PROXY=1
+Environment=OPENATLAS_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
+Environment=OPENATLAS_COOKIE_SECURE=true
+Environment=OPENATLAS_TOTAL_BUDGET_MB=1024
+Environment=OPENATLAS_DB_SOFT_LIMIT_MB=700
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true

@@ -13,11 +13,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -51,19 +53,35 @@ def wait_health(base: str, timeout: float = 20.0) -> bool:
     return False
 
 
-def wait_runtime(data_dir: Path, timeout: float = 20.0) -> dict:
+def wait_runtime(data_dir: Path, timeout: float = 30.0) -> dict:
     deadline = time.time() + timeout
     path = data_dir / "runtime.json"
     while time.time() < deadline:
         if path.exists():
             try:
                 d = json.loads(path.read_text(encoding="utf-8"))
-                if d.get("url"):
+                base = d.get("url") or d.get("base_url")
+                if base:
+                    d["url"] = base
                     return d
             except Exception:
                 pass
         time.sleep(0.15)
     raise RuntimeError("runtime.json timeout")
+
+
+def reopen_login_url(runtime: dict) -> str:
+    req = urllib.request.Request(
+        runtime["base_url"].rstrip("/") + "/api/app/reopen",
+        method="POST",
+        headers={"X-OpenAtlas-Control": runtime["control_token"]},
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    path = data.get("login_url", "")
+    if not path.startswith("/auth/local?token="):
+        raise RuntimeError("reopen returned invalid login_url")
+    return runtime["base_url"].rstrip("/") + path
 
 
 def make_password(exe: Path, data_dir: Path, password: str) -> None:
@@ -132,11 +150,18 @@ def run_local(exe: Path, work: Path) -> None:
     proc = subprocess.Popen([str(exe), "local", "--data-dir", str(data_dir), "--port", "-1", "--no-browser", "--no-tray", "--no-scheduler"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         runtime = wait_runtime(data_dir)
-        url = runtime["url"]
-        base = url.split("/auth/local")[0]
-        token = url.split("token=", 1)[1]
-        check("local.bind_loopback_only", base.startswith("http://127.0.0.1:"), base)
+        base = runtime["base_url"]
+        check("local.runtime.no_launch_token_in_file", "launch_token" not in runtime and "token=" not in json.dumps(runtime), ",".join(sorted(runtime.keys())))
         c = httpx.Client(base_url=base, follow_redirects=False, timeout=15.0)
+        check("local.bind_loopback_only", base.startswith("http://127.0.0.1:"), base)
+        # reopen endpoint must require the per-run control token
+        r = c.post("/api/app/reopen")
+        check("local.reopen.missing_control_rejected", r.status_code == 403, f"status={r.status_code}")
+        r = c.post("/api/app/reopen", headers={"X-OpenAtlas-Control": "wrong-control-token"})
+        check("local.reopen.wrong_control_rejected", r.status_code == 403, f"status={r.status_code}")
+        login_url = reopen_login_url(runtime)
+        token = urllib.parse.parse_qs(urllib.parse.urlparse(login_url).query).get("token", [""])[0]
+        check("local.reopen.login_url_issued", bool(token), "one-time launch token issued")
         # unauth access
         r = c.get("/api/repos")
         check("local.auth.api_requires_session", r.status_code == 401, f"status={r.status_code}")
@@ -160,6 +185,8 @@ def run_local(exe: Path, work: Path) -> None:
         check("local.auth.token_exchange_redirect", r.status_code == 302, f"status={r.status_code}")
         check("local.auth.cookie_flags", "HttpOnly" in set_cookie and "SameSite=Strict" in set_cookie and "Path=/" in set_cookie, set_cookie)
         check("local.auth.cookie_no_secure_over_http", "Secure" not in set_cookie, set_cookie)
+        r_reuse = httpx.Client(base_url=base, follow_redirects=False, timeout=10.0).get("/auth/local?token=" + token)
+        check("local.auth.launch_token_one_time", r_reuse.status_code == 401, f"status={r_reuse.status_code}")
         r = c.get("/api/auth/session")
         check("local.auth.session_ok", r.status_code == 200 and r.json().get("authenticated") is True and r.json().get("mode") == "local", f"status={r.status_code}")
         csrf = r.json().get("csrf_token", "")
@@ -253,6 +280,7 @@ def run_local(exe: Path, work: Path) -> None:
         if log_path.exists():
             log_text = log_path.read_text(encoding="utf-8", errors="replace")
             check("local.logs.no_launch_token", token not in log_text and "token=" not in log_text.lower(), "token found in log")
+            check("local.logs.no_control_token", runtime["control_token"] not in log_text, "control token found in log")
             check("local.logs.no_cookie_or_csrf", "oa_session" not in log_text and csrf not in log_text, "session material found in log")
         check("local.runtime_file_private_content", token not in (data_dir / "logs" / "openatlas.log").read_text(encoding="utf-8", errors="replace") if (data_dir / "logs" / "openatlas.log").exists() else False)
         c.close()
@@ -271,7 +299,8 @@ def urllib_quote(s: str) -> str:
 
 def run_server_rate_limit(exe: Path, work: Path) -> None:
     print("\n=== SERVER RATE LIMIT ===", flush=True)
-    password = "Sec-RateLimit-Pass-2026!"
+    # Ephemeral per-run credential: no test password is stored in the repository.
+    password = secrets.token_urlsafe(24) + "-Aa1!"
     proc, base, data_dir = start_server(exe, work, "server_rl", password, {"OPENATLAS_COOKIE_SECURE": "false"})
     try:
         statuses = []
@@ -297,7 +326,8 @@ def run_server_rate_limit(exe: Path, work: Path) -> None:
 
 def run_server_main(exe: Path, work: Path) -> None:
     print("\n=== SERVER SECURITY ===", flush=True)
-    password = "Sec-Admin-Pass-2026!"
+    # Ephemeral per-run credential: no test password is stored in the repository.
+    password = secrets.token_urlsafe(24) + "-Aa1!"
     proc, base, data_dir = start_server(exe, work, "server_main", password)
     try:
         h = httpx.HTTPTransport()
@@ -405,7 +435,8 @@ def run_server_main(exe: Path, work: Path) -> None:
 def run_server_trusted_proxy(exe: Path, work: Path) -> None:
     """Production topology: TLS-terminating reverse proxy on the same host."""
     print("\n=== SERVER TRUSTED PROXY ===", flush=True)
-    password = "Sec-Proxy-Pass-2026!"
+    # Ephemeral per-run credential: no test password is stored in the repository.
+    password = secrets.token_urlsafe(24) + "-Aa1!"
     proc, base, data_dir = start_server(exe, work, "server_proxy", password, {"OPENATLAS_TRUST_PROXY": "1"})
     try:
         wx = httpx.Client(base_url=base, follow_redirects=False, timeout=15.0)

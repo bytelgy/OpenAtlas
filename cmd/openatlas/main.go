@@ -31,8 +31,11 @@ const usageText = `OpenAtlas — 免费开源的 GitHub 项目发现目录（个
   OPENATLAS_LISTEN               服务器监听地址（默认 127.0.0.1:8080）
   OPENATLAS_ALLOWED_HOSTS        服务器允许的域名（逗号分隔，支持 *.example.com）
   OPENATLAS_TRUST_PROXY=1        位于 Caddy 等可信反向代理之后时启用
+  OPENATLAS_TRUSTED_PROXY_CIDRS  可选，可信代理 CIDR（逗号分隔；默认仅回环与私网地址）
   OPENATLAS_COOKIE_SECURE=false  仅本机无 HTTPS 测试时允许（生产保持默认 true）
   OPENATLAS_REFRESH_HOURS        自动同步间隔小时（1-168，默认 12）
+  OPENATLAS_TOTAL_BUDGET_MB      应用数据目录总预算（默认 1024，即 1 GiB）
+  OPENATLAS_DB_SOFT_LIMIT_MB     数据库软上限（默认 700，不得超过总预算）
   GITHUB_TOKEN / GH_TOKEN        可选，提升 GitHub API 配额（不要写入公开文件）
 `
 
@@ -198,9 +201,9 @@ func runMaint(args []string) error {
 	fs.SetOutput(os.Stderr)
 	dataDir := fs.String("data-dir", "", "数据目录")
 	pruneSync := fs.Bool("prune-sync", false, "只保留最近 50 条同步记录")
-	trim := fs.Bool("trim", false, "裁剪超出 max-repos 的非收藏项目")
+	trim := fs.Bool("trim", true, "裁剪超出 max-repos 的非收藏项目（维护始终执行）")
 	maxRepos := fs.Int("max-repos", 25000, "最大项目数")
-	vacuum := fs.Bool("vacuum", false, "执行 VACUUM 压缩数据库")
+	vacuum := fs.Bool("vacuum", false, "执行 VACUUM 压缩数据库（预算维护会自动按需压缩）")
 	backup := fs.Bool("backup", false, "生成一致性备份并轮转")
 	backupKeep := fs.Int("backup-keep", 3, "保留备份份数")
 	rebuildFTS := fs.Bool("fts-rebuild", false, "重建 FTS5 搜索索引")

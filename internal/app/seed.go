@@ -18,11 +18,30 @@ import (
 //go:embed seed/catalog.json.gz
 var seedGZ []byte
 
+type SeedQuery struct {
+	ID     string `json:"id"`
+	Domain string `json:"domain"`
+	Query  string `json:"query"`
+}
+
+type SeedDomainStat struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Category  string `json:"category"`
+	MinStars  int    `json:"min_stars"`
+	Queries   int    `json:"queries"`
+	Repos     int    `json:"repos"`
+	Categories map[string]int `json:"categories,omitempty"`
+}
+
 type SeedFile struct {
-	Version     int              `json:"version"`
-	GeneratedAt string           `json:"generated_at"`
-	Queries     []string         `json:"queries"`
-	Repos       []model.RawRepo  `json:"repos"`
+	Version          int              `json:"version"`
+	GeneratedAt      string           `json:"generated_at"`
+	DomainQueriesVer string           `json:"domain_queries_version,omitempty"`
+	Queries          []string         `json:"queries"`
+	DomainQueries    []SeedQuery      `json:"domain_queries,omitempty"`
+	Domains          []SeedDomainStat `json:"domains,omitempty"`
+	Repos            []model.RawRepo  `json:"repos"`
 }
 
 // DecodeSeed parses the embedded (or given) gzip-compressed seed catalog.
@@ -78,6 +97,9 @@ func BootstrapSeed(store *database.Store) (int, error) {
 	inserted, _, err := store.InsertReposBatch(sf.Repos)
 	if err != nil {
 		return 0, err
+	}
+	if inserted > 0 && sf.GeneratedAt != "" {
+		_ = store.SetSeedGeneratedAt(sf.GeneratedAt)
 	}
 	return inserted, nil
 }

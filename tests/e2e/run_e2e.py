@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -32,6 +33,7 @@ SCREENSHOTS: list[str] = []
 CONSOLE_ERRORS: list[str] = []
 CONSOLE_HTTP_NOTES: list[str] = []
 PAGE_ERRORS: list[str] = []
+FIRST_SCREEN_MS: float | None = None
 
 
 def check(name: str, ok: bool, detail: str = "") -> bool:
@@ -67,19 +69,37 @@ def wait_http(url: str, want: int = 200, timeout: float = 15.0) -> bool:
     return False
 
 
-def wait_runtime(data_dir: Path, timeout: float = 20.0) -> dict:
+def wait_runtime(data_dir: Path, timeout: float = 30.0) -> dict:
     path = data_dir / "runtime.json"
     deadline = time.time() + timeout
     while time.time() < deadline:
         if path.exists():
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                if data.get("url"):
+                base = data.get("url") or data.get("base_url")
+                if base:
+                    data["url"] = base
                     return data
             except Exception:
                 pass
         time.sleep(0.15)
     raise RuntimeError(f"runtime.json not found in {data_dir}")
+
+
+def reopen_login_url(runtime: dict) -> str:
+    """Ask the already-running local instance for a fresh one-time login URL,
+    using the control token from runtime.json (same flow as a second launch)."""
+    req = urllib.request.Request(
+        runtime["base_url"].rstrip("/") + "/api/app/reopen",
+        method="POST",
+        headers={"X-OpenAtlas-Control": runtime["control_token"]},
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    login_path = data.get("login_url", "")
+    if not login_path.startswith("/auth/local?token="):
+        raise RuntimeError("reopen returned invalid login_url")
+    return runtime["base_url"].rstrip("/") + login_path
 
 
 def wait_file(path: Path, timeout: float = 10.0) -> bool:
@@ -183,17 +203,23 @@ def run_local(exe: Path, out: Path, work: Path, pw) -> None:
         )
     runtime = wait_runtime(data_dir)
     url = runtime["url"]
+    login_url = reopen_login_url(runtime)
     check("local.runtime.url_loopback", url.startswith("http://127.0.0.1:"), url)
     check("local.runtime.file_created", (data_dir / "runtime.json").exists())
+    check("local.runtime.control_token_not_logged", "control_token" not in (data_dir / "logs" / "openatlas.log").read_text(encoding="utf-8", errors="replace") if (data_dir / "logs" / "openatlas.log").exists() else True)
 
     browser = None
     try:
         browser = launch_browser(pw)
         context = browser.new_context(viewport={"width": 1440, "height": 1000}, locale="zh-CN")
         page = context.new_page()
+        global FIRST_SCREEN_MS
         attach_error_listeners(page, "local")
-        page.goto(url, wait_until="domcontentloaded")
+        t_screen = time.perf_counter()
+        page.goto(login_url, wait_until="domcontentloaded")
         page.wait_for_selector("[data-testid=search-input]", timeout=20000)
+        FIRST_SCREEN_MS = round((time.perf_counter() - t_screen) * 1000, 1)
+        check("local.ui.first_screen_interactive_under_2s", FIRST_SCREEN_MS <= 2000, f"{FIRST_SCREEN_MS}ms")
         wait_cards(page, 1)
         wait_settled(page)
         check("local.auth.redirect_to_app", "/" in page.url or page.url.rstrip("/") == url.rstrip("/"), page.url)
@@ -435,7 +461,8 @@ def run_server(exe: Path, out: Path, work: Path, pw) -> None:
     if data_dir.exists():
         shutil.rmtree(data_dir)
     data_dir.mkdir(parents=True)
-    password = "E2e-Admin-Pass-2026!"
+    # Ephemeral per-run credential: no test password is stored in the repository.
+    password = secrets.token_urlsafe(24) + "-Aa1!"
     env = os.environ.copy()
     env["OPENATLAS_PASSWORD"] = password
     cp = subprocess.run(
@@ -598,6 +625,7 @@ def main() -> int:
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
         "duration_sec": round(time.time() - started, 2),
         "browser": "Playwright Chromium (headless)",
+        "first_screen_ms": FIRST_SCREEN_MS,
         "total": len(RESULTS),
         "passed": sum(1 for r in RESULTS if r["ok"]),
         "failed": sum(1 for r in RESULTS if not r["ok"]),

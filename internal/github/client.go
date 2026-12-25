@@ -16,12 +16,14 @@ import (
 
 // APIError describes a non-200 GitHub response with rate-limit metadata when present.
 type APIError struct {
-	StatusCode   int
-	Message      string
-	RateLimited  bool
-	RetryAfter   time.Duration
-	ResetAt      time.Time
-	Remaining    int
+	StatusCode     int
+	Message        string
+	RateLimited    bool
+	RetryAfter     time.Duration
+	ResetAt        time.Time
+	ResetKnown     bool
+	Remaining      int
+	RemainingKnown bool
 }
 
 func (e *APIError) Error() string {
@@ -31,15 +33,19 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("github api error (status %d): %s", e.StatusCode, e.Message)
 }
 
-// RateInfo is the rate-limit snapshot returned by every Search call.
+// RateInfo is the rate-limit snapshot returned by every Search/core call.
+// RemainingKnown distinguishes an explicit X-RateLimit-Remaining: 0 from a header
+// that was absent altogether.
 type RateInfo struct {
-	Limit      int
-	Remaining  int
-	ResetAt    time.Time
-	RetryAfter time.Duration
+	Limit          int
+	Remaining      int
+	RemainingKnown bool
+	ResetAt        time.Time
+	ResetKnown     bool
+	RetryAfter     time.Duration
 }
 
-// Client is a minimal GitHub REST Search client with polite throttling.
+// Client is a minimal GitHub REST Search/core client with polite throttling.
 type Client struct {
 	HTTP        *http.Client
 	BaseURL     string
@@ -66,7 +72,7 @@ func NewClient(token string) *Client {
 		BaseURL:     "https://api.github.com",
 		Token:       token,
 		MinInterval: interval,
-		UserAgent:   "OpenAtlas/1.0 (+https://github.com; personal self-hosted catalog)",
+		UserAgent:   "OpenAtlas/1.0.0-rc2 (+https://github.com; personal self-hosted catalog)",
 		Now:         time.Now,
 		Sleep:       sleepCtx,
 	}
@@ -117,16 +123,16 @@ func (c *Client) Throttle(ctx context.Context) error {
 }
 
 type searchResponse struct {
-	TotalCount        int        `json:"total_count"`
-	IncompleteResults bool       `json:"incomplete_results"`
+	TotalCount        int          `json:"total_count"`
+	IncompleteResults bool         `json:"incomplete_results"`
 	Items             []searchItem `json:"items"`
 }
 
 type searchItem struct {
-	ID          int64  `json:"id"`
-	FullName    string `json:"full_name"`
-	Name        string `json:"name"`
-	Owner       struct {
+	ID       int64  `json:"id"`
+	FullName string `json:"full_name"`
+	Name     string `json:"name"`
+	Owner    struct {
 		Login string `json:"login"`
 	} `json:"owner"`
 	Description     string   `json:"description"`
@@ -178,23 +184,33 @@ type SearchResponse struct {
 
 func parseRate(h http.Header, now time.Time) (RateInfo, bool) {
 	var ri RateInfo
-	if v := h.Get("X-RateLimit-Limit"); v != "" {
-		ri.Limit, _ = strconv.Atoi(v)
+	if v := strings.TrimSpace(h.Get("X-RateLimit-Limit")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			ri.Limit = n
+		}
 	}
-	if v := h.Get("X-RateLimit-Remaining"); v != "" {
-		ri.Remaining, _ = strconv.Atoi(v)
+	if v := strings.TrimSpace(h.Get("X-RateLimit-Remaining")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			ri.Remaining = n
+			ri.RemainingKnown = true
+		}
 	}
-	if v := h.Get("X-RateLimit-Reset"); v != "" {
+	if v := strings.TrimSpace(h.Get("X-RateLimit-Reset")); v != "" {
 		if sec, err := strconv.ParseInt(v, 10, 64); err == nil {
 			ri.ResetAt = time.Unix(sec, 0).UTC()
+			ri.ResetKnown = true
 		}
 	}
-	if v := h.Get("Retry-After"); v != "" {
-		if sec, err := strconv.Atoi(v); err == nil {
+	if v := strings.TrimSpace(h.Get("Retry-After")); v != "" {
+		if sec, err := strconv.Atoi(v); err == nil && sec >= 0 {
 			ri.RetryAfter = time.Duration(sec) * time.Second
+		} else if t, err := http.ParseTime(v); err == nil {
+			if d := t.Sub(now); d > 0 {
+				ri.RetryAfter = d
+			}
 		}
 	}
-	return ri, ri.Remaining == 0
+	return ri, ri.RemainingKnown && ri.Remaining == 0
 }
 
 func parseRetryWait(h http.Header, now time.Time, fallback time.Duration) time.Duration {
@@ -202,8 +218,13 @@ func parseRetryWait(h http.Header, now time.Time, fallback time.Duration) time.D
 		if sec, err := strconv.Atoi(v); err == nil && sec >= 0 {
 			return time.Duration(sec) * time.Second
 		}
+		if t, err := http.ParseTime(v); err == nil {
+			if d := t.Sub(now); d > 0 {
+				return d
+			}
+		}
 	}
-	if v := h.Get("X-RateLimit-Reset"); v != "" {
+	if v := strings.TrimSpace(h.Get("X-RateLimit-Reset")); v != "" {
 		if sec, err := strconv.ParseInt(v, 10, 64); err == nil {
 			if d := time.Unix(sec, 0).Sub(now); d > 0 {
 				return d
@@ -213,11 +234,109 @@ func parseRetryWait(h http.Header, now time.Time, fallback time.Duration) time.D
 	return fallback
 }
 
+func normalizeSearchItem(it searchItem) SearchItem {
+	lic := ""
+	if it.License != nil {
+		spdx := strings.TrimSpace(it.License.SPDXID)
+		name := strings.TrimSpace(it.License.Name)
+		switch {
+		case spdx != "" && !strings.EqualFold(spdx, "NOASSERTION"):
+			lic = spdx
+		case strings.EqualFold(spdx, "OTHER") || strings.EqualFold(name, "Other"):
+			// GitHub could identify only "Other": keep it explicit and distinguishable
+			// from an absent license (empty string = unknown).
+			lic = "Other"
+		case name != "" && !strings.EqualFold(name, "NOASSERTION"):
+			lic = name
+		}
+	}
+	owner := it.Owner.Login
+	name := it.Name
+	if (owner == "" || name == "") && strings.Contains(it.FullName, "/") {
+		parts := strings.SplitN(it.FullName, "/", 2)
+		if owner == "" {
+			owner = parts[0]
+		}
+		if name == "" {
+			name = parts[1]
+		}
+	}
+	return SearchItem{
+		ID: it.ID, FullName: it.FullName, Name: name, Owner: owner,
+		Description: it.Description, HTMLURL: it.HTMLURL, Language: it.Language,
+		Topics: it.Topics, Stars: it.StargazersCount, Forks: it.ForksCount,
+		OpenIssues: it.OpenIssuesCount, License: lic, Archived: it.Archived, Fork: it.Fork,
+		CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt, PushedAt: it.PushedAt,
+	}
+}
+
+func (c *Client) request(ctx context.Context, rawURL string) (*http.Response, []byte, error) {
+	if err := c.Throttle(ctx); err != nil {
+		return nil, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	ua := c.UserAgent
+	if ua == "" {
+		ua = "OpenAtlas/1.0.0-rc2"
+	}
+	req.Header.Set("User-Agent", ua)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	httpClient := c.HTTP
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, err
+		}
+		return nil, nil, fmt.Errorf("github request: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read github response: %w", err)
+	}
+	now := c.now().UTC()
+	rate, zeroRemaining := parseRate(resp.Header, now)
+	if resp.StatusCode != http.StatusOK {
+		msg := strings.TrimSpace(string(body))
+		var parsed struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(body, &parsed) == nil && parsed.Message != "" {
+			msg = parsed.Message
+		}
+		if len(msg) > 300 {
+			msg = msg[:300]
+		}
+		apiErr := &APIError{
+			StatusCode: resp.StatusCode, Message: msg,
+			Remaining: rate.Remaining, RemainingKnown: rate.RemainingKnown,
+			ResetAt: rate.ResetAt, ResetKnown: rate.ResetKnown,
+		}
+		lower := strings.ToLower(msg)
+		if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && (zeroRemaining || resp.Header.Get("Retry-After") != "" || strings.Contains(lower, "rate limit") || strings.Contains(lower, "abuse"))) {
+			apiErr.RateLimited = true
+			// Do not shorten an upstream Retry-After/Reset instruction here. The
+			// collector decides whether to sleep exactly this long or stop and
+			// schedule the next attempt for that time.
+			apiErr.RetryAfter = parseRetryWait(resp.Header, now, 60*time.Second)
+		}
+		return &http.Response{StatusCode: resp.StatusCode, Header: resp.Header.Clone()}, body, apiErr
+	}
+	return &http.Response{StatusCode: resp.StatusCode, Header: resp.Header.Clone()}, body, nil
+}
+
 // SearchRepositories calls GET /search/repositories for one query/page.
 func (c *Client) SearchRepositories(ctx context.Context, query string, page, perPage int) (*SearchResponse, error) {
-	if err := c.Throttle(ctx); err != nil {
-		return nil, err
-	}
 	if page < 1 {
 		page = 1
 	}
@@ -236,62 +355,12 @@ func (c *Client) SearchRepositories(ctx context.Context, query string, page, per
 	q.Set("page", strconv.Itoa(page))
 	u.RawQuery = q.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	resp, body, err := c.request(ctx, u.String())
 	if err != nil {
 		return nil, err
 	}
-	ua := c.UserAgent
-	if ua == "" {
-		ua = "OpenAtlas/1.0"
-	}
-	req.Header.Set("User-Agent", ua)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-
-	httpClient := c.HTTP
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, err
-		}
-		return nil, fmt.Errorf("github search request: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return nil, fmt.Errorf("read github response: %w", err)
-	}
 	now := c.now().UTC()
-	rate, zeroRemaining := parseRate(resp.Header, now)
-	if resp.StatusCode != http.StatusOK {
-		msg := strings.TrimSpace(string(body))
-		// Try to extract the JSON message without leaking anything sensitive.
-		var parsed struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(body, &parsed) == nil && parsed.Message != "" {
-			msg = parsed.Message
-		}
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
-		apiErr := &APIError{StatusCode: resp.StatusCode, Message: msg, Remaining: rate.Remaining, ResetAt: rate.ResetAt}
-		lower := strings.ToLower(msg)
-		if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && (zeroRemaining || resp.Header.Get("Retry-After") != "" || strings.Contains(lower, "rate limit") || strings.Contains(lower, "abuse"))) {
-			apiErr.RateLimited = true
-			apiErr.RetryAfter = parseRetryWait(resp.Header, now, 60*time.Second)
-			if apiErr.RetryAfter > 16*time.Minute {
-				apiErr.RetryAfter = 16 * time.Minute
-			}
-		}
-		return nil, apiErr
-	}
+	rate, _ := parseRate(resp.Header, now)
 	var sr searchResponse
 	if err := json.Unmarshal(body, &sr); err != nil {
 		return nil, fmt.Errorf("decode github response: %w", err)
@@ -299,32 +368,29 @@ func (c *Client) SearchRepositories(ctx context.Context, query string, page, per
 	out := &SearchResponse{TotalCount: sr.TotalCount, IncompleteResults: sr.IncompleteResults, Rate: rate}
 	out.Items = make([]SearchItem, 0, len(sr.Items))
 	for _, it := range sr.Items {
-		lic := ""
-		if it.License != nil {
-			if it.License.SPDXID != "" && it.License.SPDXID != "NOASSERTION" {
-				lic = it.License.SPDXID
-			} else if it.License.Name != "" {
-				lic = it.License.Name
-			}
-		}
-		owner := it.Owner.Login
-		name := it.Name
-		if (owner == "" || name == "") && strings.Contains(it.FullName, "/") {
-			parts := strings.SplitN(it.FullName, "/", 2)
-			if owner == "" {
-				owner = parts[0]
-			}
-			if name == "" {
-				name = parts[1]
-			}
-		}
-		out.Items = append(out.Items, SearchItem{
-			ID: it.ID, FullName: it.FullName, Name: name, Owner: owner,
-			Description: it.Description, HTMLURL: it.HTMLURL, Language: it.Language,
-			Topics: it.Topics, Stars: it.StargazersCount, Forks: it.ForksCount,
-			OpenIssues: it.OpenIssuesCount, License: lic, Archived: it.Archived, Fork: it.Fork,
-			CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt, PushedAt: it.PushedAt,
-		})
+		out.Items = append(out.Items, normalizeSearchItem(it))
 	}
 	return out, nil
+}
+
+// GetRepositoryByID calls GET /repositories/{id} to re-verify one known repository
+// (used by the bounded lightweight review rotation). A 404/410 confirms removal or
+// privatization; rename keeps the same numeric repository ID.
+func (c *Client) GetRepositoryByID(ctx context.Context, id int64) (*SearchItem, RateInfo, error) {
+	u := strings.TrimRight(c.BaseURL, "/") + "/repositories/" + strconv.FormatInt(id, 10)
+	resp, body, err := c.request(ctx, u)
+	if err != nil {
+		return nil, RateInfo{}, err
+	}
+	now := c.now().UTC()
+	rate, _ := parseRate(resp.Header, now)
+	var it searchItem
+	if err := json.Unmarshal(body, &it); err != nil {
+		return nil, rate, fmt.Errorf("decode github repository response: %w", err)
+	}
+	item := normalizeSearchItem(it)
+	if item.ID != id {
+		return nil, rate, fmt.Errorf("github repository id mismatch: requested %d got %d", id, item.ID)
+	}
+	return &item, rate, nil
 }

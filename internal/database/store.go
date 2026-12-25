@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -22,13 +20,33 @@ import (
 )
 
 const (
-	CurrentSchemaVersion = 1
+	CurrentSchemaVersion = 2
 	DefaultMaxRepos       = 25000
 	DefaultSyncKeep       = 50
 	DefaultBackupKeep     = 3
+	DefaultCategoryKeep   = 25
 )
 
 var ErrNotFound = errors.New("not found")
+
+// ErrRepoCapExceeded is returned when max-repos cannot be met without deleting
+// favorites or protected minimum-coverage records.
+type ErrRepoCapExceeded struct {
+	Remaining int64
+	Max       int
+	Favorites int64
+	Reason    string
+}
+
+func (e *ErrRepoCapExceeded) Error() string {
+	if e.Reason != "" {
+		return e.Reason
+	}
+	return fmt.Sprintf("repository cap not met: %d remaining > max %d (favorites=%d protected)", e.Remaining, e.Max, e.Favorites)
+}
+
+// ErrStorageBlocked is returned when the persisted total-budget/cap guard blocks writes.
+var ErrStorageBlocked = errors.New("storage blocked: application data budget or repository cap exceeded")
 
 // Store wraps the single SQLite database used by both local and server modes.
 // All access goes through one connection (SetMaxOpenConns(1)) so WAL writes and
@@ -105,6 +123,27 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   created_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_sync_runs_created ON sync_runs(id DESC);
+`
+
+const schemaV2 = `
+ALTER TABLE repos ADD COLUMN last_reviewed_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE repos ADD COLUMN invalidated_at TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_repos_license ON repos(license);
+CREATE INDEX IF NOT EXISTS idx_repos_fork ON repos(is_fork);
+CREATE INDEX IF NOT EXISTS idx_repos_review ON repos(is_favorite, last_reviewed_at);
+CREATE INDEX IF NOT EXISTS idx_repos_invalidated ON repos(invalidated_at);
+
+ALTER TABLE sync_runs ADD COLUMN queries_failed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sync_runs ADD COLUMN queries_incomplete INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sync_runs ADD COLUMN review_checked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sync_runs ADD COLUMN review_invalidated INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sync_runs ADD COLUMN review_deferred INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sync_runs ADD COLUMN maintenance_json TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT ''
+);
 `
 
 // Open opens (creating if needed) the SQLite store and applies migrations.
@@ -186,8 +225,71 @@ func (s *Store) migrate(existed bool, backupDir string) error {
 		if _, err := s.db.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES (1, ?)`, nowRFC3339()); err != nil {
 			return err
 		}
+		version = 1
+	}
+	if version < 2 {
+		if _, err := s.db.Exec(schemaV2); err != nil {
+			return fmt.Errorf("apply schema v2: %w", err)
+		}
+		if err := s.reclassifyAndEnrichV2(); err != nil {
+			return fmt.Errorf("migrate v2 data: %w", err)
+		}
+		if _, err := s.db.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?)`, nowRFC3339()); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// reclassifyAndEnrichV2 recalculates category/resource_type/search_text with the
+// expanded taxonomy and fills the review timestamps for existing rows. Favorites
+// and user state are preserved.
+func (s *Store) reclassifyAndEnrichV2() error {
+	ctx := context.Background()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	type row struct {
+		id                             int64
+		fullName, name, desc, lang, topicsJS string
+		cat, res, search, lic, fetched string
+	}
+	rows, err := tx.Query(`SELECT id, full_name, name, description, language, topics_json, category, resource_type, search_text, license, fetched_at FROM repos`)
+	if err != nil {
+		return err
+	}
+	var all []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.fullName, &r.name, &r.desc, &r.lang, &r.topicsJS, &r.cat, &r.res, &r.search, &r.lic, &r.fetched); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	upd, err := tx.PrepareContext(ctx, `UPDATE repos SET category=?, resource_type=?, search_text=?, license=?, last_reviewed_at=CASE WHEN last_reviewed_at='' THEN fetched_at ELSE last_reviewed_at END WHERE id=?`)
+	if err != nil {
+		return err
+	}
+	defer upd.Close()
+	for _, r := range all {
+		var topics []string
+		_ = json.Unmarshal([]byte(r.topicsJS), &topics)
+		cat, res := classifier.Classify(r.name, topics, r.desc, r.lang)
+		lic := normalizeLicense(r.lic)
+		search := buildSearchText(r.fullName, r.desc, r.lang, topics, cat, res, lic)
+		if _, err := upd.ExecContext(ctx, cat, res, search, lic, r.id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func nowRFC3339() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -207,9 +309,80 @@ func buildSearchText(fullName, desc, language string, topics []string, category,
 		strings.Join(topics, " "),
 		category,
 		resourceType,
+		classifier.SearchTextLabels(category, resourceType),
 		license,
 	}
 	return strings.ToLower(strings.Join(parts, " "))
+}
+
+func truncateRunes(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if max <= 0 || utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	r := []rune(s)
+	return strings.TrimSpace(string(r[:max]))
+}
+
+// normalizeLicense keeps GitHub's license signal without inventing legal meaning:
+// absent/NOASSERTION -> "" (unknown), "Other"/"OTHER" -> "Other", SPDX/name trimmed.
+func normalizeLicense(s string) string {
+	s = truncateRunes(s, 64)
+	switch {
+	case s == "":
+		return ""
+	case strings.EqualFold(s, "NOASSERTION"):
+		return ""
+	case strings.EqualFold(s, "Other"):
+		return "Other"
+	default:
+		return s
+	}
+}
+
+// NormalizeRawRepo validates and canonicalizes an incoming GitHub repo. It returns
+// ok=false when the ID/full name is invalid; html_url is always rebuilt as the exact
+// https://github.com/<owner>/<repo> matching full_name.
+func NormalizeRawRepo(r model.RawRepo, now string) (model.RawRepo, bool) {
+	if r.ID <= 0 {
+		return r, false
+	}
+	owner, name, ok := model.SplitFullName(r.FullName)
+	if !ok {
+		return r, false
+	}
+	if !model.ValidGitHubURLForRepo(r.HTMLURL, owner+"/"+name) {
+		return r, false
+	}
+	r.Owner, r.Name = owner, name
+	r.FullName = owner + "/" + name
+	r.HTMLURL = "https://github.com/" + owner + "/" + name
+	r.Description = truncateRunes(strings.ReplaceAll(strings.ReplaceAll(r.Description, "\r", " "), "\n", " "), 600)
+	r.Language = truncateRunes(r.Language, 50)
+	r.License = normalizeLicense(r.License)
+	cleanTopics := make([]string, 0, len(r.Topics))
+	seen := map[string]bool{}
+	for _, t := range r.Topics {
+		t = strings.ToLower(truncateRunes(strings.TrimPrefix(strings.TrimSpace(t), "#"), 35))
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		cleanTopics = append(cleanTopics, t)
+		if len(cleanTopics) >= 20 {
+			break
+		}
+	}
+	r.Topics = cleanTopics
+	for _, p := range []*string{&r.GitHubCreated, &r.GitHubUpdated, &r.GitHubPushed} {
+		*p = truncateRunes(*p, 40)
+	}
+	if strings.TrimSpace(r.FetchedAt) == "" {
+		r.FetchedAt = now
+	} else {
+		r.FetchedAt = truncateRunes(r.FetchedAt, 40)
+	}
+	return r, true
 }
 
 func normalizeTopicsJSON(topics []string) (string, []string) {
@@ -233,6 +406,8 @@ func normalizeTopicsJSON(topics []string) (string, []string) {
 
 // UpsertRepos inserts or updates repositories, preserving favorite flags. Classification
 // is applied deterministically here so every ingestion path shares one rule set.
+// A successful upsert is also a successful existence check, so last_reviewed_at is
+// refreshed and any prior invalidation is cleared.
 func (s *Store) UpsertRepos(raws []model.RawRepo) (upserted int, created int, err error) {
 	if len(raws) == 0 {
 		return 0, 0, nil
@@ -249,8 +424,9 @@ func (s *Store) UpsertRepos(raws []model.RawRepo) (upserted int, created int, er
 	ins, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO repos
 		(id, full_name, owner, name, description, html_url, language, topics_json, category, resource_type,
 		 stars, forks, open_issues, license, archived, is_fork, is_favorite, favorite_at,
-		 github_created_at, github_updated_at, github_pushed_at, fetched_at, created_at, updated_at, search_text)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'',?,?,?,?,?,?,?)`)
+		 github_created_at, github_updated_at, github_pushed_at, fetched_at, created_at, updated_at, search_text,
+		 last_reviewed_at, invalidated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'',?,?,?,?,?,?,?,?, '')`)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -258,7 +434,8 @@ func (s *Store) UpsertRepos(raws []model.RawRepo) (upserted int, created int, er
 	upd, err := tx.PrepareContext(ctx, `UPDATE repos SET
 		full_name=?, owner=?, name=?, description=?, html_url=?, language=?, topics_json=?, category=?, resource_type=?,
 		stars=?, forks=?, open_issues=?, license=?, archived=?, is_fork=?,
-		github_created_at=?, github_updated_at=?, github_pushed_at=?, fetched_at=?, updated_at=?, search_text=?
+		github_created_at=?, github_updated_at=?, github_pushed_at=?, fetched_at=?, updated_at=?, search_text=?,
+		last_reviewed_at=?, invalidated_at=''
 		WHERE id=?`)
 	if err != nil {
 		return 0, 0, err
@@ -266,8 +443,9 @@ func (s *Store) UpsertRepos(raws []model.RawRepo) (upserted int, created int, er
 	defer upd.Close()
 
 	seenIDs := make(map[int64]bool, len(raws))
-	for _, r := range raws {
-		if r.ID <= 0 || strings.TrimSpace(r.FullName) == "" || !model.ValidGitHubURL(r.HTMLURL) {
+	for _, orig := range raws {
+		r, ok := NormalizeRawRepo(orig, now)
+		if !ok {
 			continue
 		}
 		if seenIDs[r.ID] {
@@ -284,7 +462,7 @@ func (s *Store) UpsertRepos(raws []model.RawRepo) (upserted int, created int, er
 		res, err := ins.ExecContext(ctx,
 			r.ID, r.FullName, r.Owner, r.Name, r.Description, r.HTMLURL, r.Language, topicsJSON, category, resourceType,
 			r.Stars, r.Forks, r.OpenIssues, r.License, boolInt(r.Archived), boolInt(r.IsFork),
-			r.GitHubCreated, r.GitHubUpdated, r.GitHubPushed, fetchedAt, now, now, searchText)
+			r.GitHubCreated, r.GitHubUpdated, r.GitHubPushed, fetchedAt, now, now, searchText, fetchedAt)
 		if err != nil {
 			return 0, 0, fmt.Errorf("insert repo %d: %w", r.ID, err)
 		}
@@ -296,7 +474,7 @@ func (s *Store) UpsertRepos(raws []model.RawRepo) (upserted int, created int, er
 		if _, err := upd.ExecContext(ctx,
 			r.FullName, r.Owner, r.Name, r.Description, r.HTMLURL, r.Language, topicsJSON, category, resourceType,
 			r.Stars, r.Forks, r.OpenIssues, r.License, boolInt(r.Archived), boolInt(r.IsFork),
-			r.GitHubCreated, r.GitHubUpdated, r.GitHubPushed, fetchedAt, now, searchText, r.ID); err != nil {
+			r.GitHubCreated, r.GitHubUpdated, r.GitHubPushed, fetchedAt, now, searchText, fetchedAt, r.ID); err != nil {
 			return 0, 0, fmt.Errorf("update repo %d: %w", r.ID, err)
 		}
 		upserted++
@@ -329,8 +507,9 @@ func (s *Store) InsertReposBatch(raws []model.RawRepo) (inserted int, skipped in
 	now := nowRFC3339()
 	rows := make([][]any, 0, len(raws))
 	seenIDs := make(map[int64]bool, len(raws))
-	for _, r := range raws {
-		if r.ID <= 0 || strings.TrimSpace(r.FullName) == "" || !model.ValidGitHubURL(r.HTMLURL) {
+	for _, orig := range raws {
+		r, ok := NormalizeRawRepo(orig, now)
+		if !ok {
 			continue
 		}
 		if seenIDs[r.ID] {
@@ -347,11 +526,11 @@ func (s *Store) InsertReposBatch(raws []model.RawRepo) (inserted int, skipped in
 		rows = append(rows, []any{
 			r.ID, r.FullName, r.Owner, r.Name, r.Description, r.HTMLURL, r.Language, topicsJSON, category, resourceType,
 			r.Stars, r.Forks, r.OpenIssues, r.License, boolInt(r.Archived), boolInt(r.IsFork),
-			r.GitHubCreated, r.GitHubUpdated, r.GitHubPushed, fetchedAt, now, now, searchText,
+			r.GitHubCreated, r.GitHubUpdated, r.GitHubPushed, fetchedAt, now, now, searchText, fetchedAt,
 		})
 	}
 	const chunkSize = 30
-	const placeholders = "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'',?,?,?,?,?,?,?)"
+	const placeholders = "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'',?,?,?,?,?,?,?,?, '')"
 	for start := 0; start < len(rows); start += chunkSize {
 		end := start + chunkSize
 		if end > len(rows) {
@@ -361,9 +540,10 @@ func (s *Store) InsertReposBatch(raws []model.RawRepo) (inserted int, skipped in
 		sb.WriteString(`INSERT OR IGNORE INTO repos
 			(id, full_name, owner, name, description, html_url, language, topics_json, category, resource_type,
 			 stars, forks, open_issues, license, archived, is_fork, is_favorite, favorite_at,
-			 github_created_at, github_updated_at, github_pushed_at, fetched_at, created_at, updated_at, search_text)
+			 github_created_at, github_updated_at, github_pushed_at, fetched_at, created_at, updated_at, search_text,
+			 last_reviewed_at, invalidated_at)
 			VALUES `)
-		args := make([]any, 0, (end-start)*23)
+		args := make([]any, 0, (end-start)*25)
 		for i := start; i < end; i++ {
 			if i > start {
 				sb.WriteByte(',')
@@ -444,7 +624,7 @@ func scanRepo(scanner interface{ Scan(...any) error }) (model.Repo, error) {
 	err := scanner.Scan(
 		&r.ID, &r.FullName, &r.Owner, &r.Name, &r.Description, &r.HTMLURL, &r.Language, &topicsJSON,
 		&r.Category, &r.ResourceType, &r.Stars, &r.Forks, &r.OpenIssues, &r.License,
-		&archived, &fork, &fav, &r.FavoriteAt,
+		&archived, &fork, &fav, &r.FavoriteAt, &r.LastReviewedAt, &r.InvalidatedAt,
 		&r.GitHubCreated, &r.GitHubUpdated, &r.GitHubPushed, &r.FetchedAt,
 	)
 	if err != nil {
@@ -464,7 +644,7 @@ func scanRepo(scanner interface{ Scan(...any) error }) (model.Repo, error) {
 
 const repoColumns = `r.id, r.full_name, r.owner, r.name, r.description, r.html_url, r.language, r.topics_json,
 	r.category, r.resource_type, r.stars, r.forks, r.open_issues, r.license,
-	r.archived, r.is_fork, r.is_favorite, r.favorite_at,
+	r.archived, r.is_fork, r.is_favorite, r.favorite_at, r.last_reviewed_at, r.invalidated_at,
 	r.github_created_at, r.github_updated_at, r.github_pushed_at, r.fetched_at`
 
 // ListRepos executes filtered, sorted, paginated search. Queries where every word has
@@ -511,6 +691,17 @@ func (s *Store) ListRepos(q model.ListQuery) (model.RepoList, error) {
 		where = append(where, `r.language = ?`)
 		whereArgs = append(whereArgs, q.Language)
 	}
+	switch strings.ToLower(strings.TrimSpace(q.License)) {
+	case "":
+		// no constraint
+	case "unknown":
+		where = append(where, `r.license = ''`)
+	case "other":
+		where = append(where, `r.license = 'Other' COLLATE NOCASE`)
+	default:
+		where = append(where, `r.license = ? COLLATE NOCASE`)
+		whereArgs = append(whereArgs, strings.TrimSpace(q.License))
+	}
 	if q.MinStars > 0 {
 		where = append(where, `r.stars >= ?`)
 		whereArgs = append(whereArgs, q.MinStars)
@@ -527,6 +718,15 @@ func (s *Store) ListRepos(q model.ListQuery) (model.RepoList, error) {
 		// no constraint
 	default:
 		where = append(where, `r.archived = 0`)
+	}
+	switch q.Fork {
+	case "only":
+		where = append(where, `r.is_fork = 1`)
+	case "include":
+		// no constraint
+	default:
+		// Product default: exclude forks unless explicitly requested.
+		where = append(where, `r.is_fork = 0`)
 	}
 	if q.Favorite {
 		where = append(where, `r.is_favorite = 1`)
@@ -627,8 +827,17 @@ func (s *Store) GetRepo(id int64) (*model.Repo, error) {
 	return &r, nil
 }
 
-// SetFavorite toggles the favorite flag (never removed by automatic cleanup).
+// SetFavorite toggles the favorite flag. Automatic cleanup never removes favorites.
+// Adding a favorite is refused while the persisted storage/cap guard is blocked;
+// removing a favorite is always allowed so the user can recover space.
 func (s *Store) SetFavorite(id int64, favorite bool) (*model.Repo, error) {
+	if favorite {
+		if blocked, reason, err := s.StorageBlocked(); err != nil {
+			return nil, err
+		} else if blocked {
+			return nil, fmt.Errorf("%w: %s", ErrStorageBlocked, reason)
+		}
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	now := nowRFC3339()
@@ -713,285 +922,3 @@ func (s *Store) Facets() (categories []model.FacetValue, resourceTypes []model.F
 	return categories, resourceTypes, languages, lrows.Err()
 }
 
-// StartSyncRun creates a running sync_runs row.
-func (s *Store) StartSyncRun(trigger string, queriesTotal int, startedAt time.Time) (int64, error) {
-	now := startedAt.UTC().Format(time.RFC3339)
-	res, err := s.db.Exec(`INSERT INTO sync_runs(started_at, status, trigger, queries_total, created_at) VALUES (?, 'running', ?, ?, ?)`,
-		now, trigger, queriesTotal, now)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
-}
-
-// UpdateSyncRun writes progress counters; safe to call frequently.
-func (s *Store) UpdateSyncRun(id int64, queriesDone, requests, seen, upserted, created int) error {
-	_, err := s.db.Exec(`UPDATE sync_runs SET queries_done=?, requests=?, repos_seen=?, repos_upserted=?, repos_new=? WHERE id=?`,
-		queriesDone, requests, seen, upserted, created, id)
-	return err
-}
-
-// FinishSyncRun marks a run finished with final counters.
-func (s *Store) FinishSyncRun(id int64, status, errorMessage, nextRetryAt string, finishedAt time.Time, queriesDone, requests, seen, upserted, created int) error {
-	_, err := s.db.Exec(`UPDATE sync_runs SET status=?, error_message=?, next_retry_at=?, finished_at=?, queries_done=?, requests=?, repos_seen=?, repos_upserted=?, repos_new=? WHERE id=?`,
-		status, errorMessage, nextRetryAt, finishedAt.UTC().Format(time.RFC3339), queriesDone, requests, seen, upserted, created, id)
-	return err
-}
-
-// MarkStaleSyncRuns marks runs left in "running" from a previous process as failed (crash recovery).
-func (s *Store) MarkStaleSyncRuns(now time.Time) (int64, error) {
-	res, err := s.db.Exec(`UPDATE sync_runs SET status='failed', error_message='interrupted: process stopped before completion', finished_at=? WHERE status='running'`,
-		now.UTC().Format(time.RFC3339))
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-// LastSyncRun returns the most recent sync run, or nil if none.
-func (s *Store) LastSyncRun() (*model.SyncRun, error) {
-	var r model.SyncRun
-	err := s.db.QueryRow(`SELECT id, started_at, finished_at, status, trigger, queries_total, queries_done, requests, repos_seen, repos_upserted, repos_new, error_message, COALESCE(next_retry_at,'') FROM sync_runs ORDER BY id DESC LIMIT 1`).
-		Scan(&r.ID, &r.StartedAt, &r.FinishedAt, &r.Status, &r.Trigger, &r.QueriesTotal, &r.QueriesDone, &r.Requests, &r.ReposSeen, &r.ReposUpserted, &r.ReposNew, &r.ErrorMessage, &r.NextRetryAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &r, nil
-}
-
-// LastSuccessSyncRun returns the most recent successful run (id + finished_at), or nil.
-func (s *Store) LastSuccessSyncRun() (*model.SyncRun, error) {
-	var r model.SyncRun
-	err := s.db.QueryRow(`SELECT id, finished_at, status, trigger, started_at FROM sync_runs WHERE status='success' ORDER BY id DESC LIMIT 1`).
-		Scan(&r.ID, &r.FinishedAt, &r.Status, &r.Trigger, &r.StartedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &r, nil
-}
-
-// PruneSyncRuns keeps only the newest keep rows.
-func (s *Store) PruneSyncRuns(keep int) (int64, error) {
-	if keep < 1 {
-		keep = 1
-	}
-	res, err := s.db.Exec(`DELETE FROM sync_runs WHERE id NOT IN (SELECT id FROM sync_runs ORDER BY id DESC LIMIT ?)`, keep)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-// PruneNonFavorite deletes up to limit non-favorite repos with the lowest stars (then oldest push),
-// returning how many were removed. Favorites are never touched.
-func (s *Store) PruneNonFavorite(limit int) (int64, error) {
-	if limit <= 0 {
-		return 0, nil
-	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	res, err := s.db.Exec(`DELETE FROM repos WHERE id IN (
-		SELECT id FROM repos WHERE is_favorite = 0
-		ORDER BY stars ASC, COALESCE(github_pushed_at,'') ASC, id ASC LIMIT ?)`, limit)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-// TrimToMaxRepos removes the lowest-ranked non-favorites until at most max remain.
-func (s *Store) TrimToMaxRepos(max int) (int64, error) {
-	if max < 1 {
-		return 0, nil
-	}
-	total, _, err := s.CountRepos()
-	if err != nil {
-		return 0, err
-	}
-	excess := int(total) - max
-	if excess <= 0 {
-		return 0, nil
-	}
-	return s.PruneNonFavorite(excess)
-}
-
-// DBFileSize returns the main database file size plus WAL file size in bytes.
-func (s *Store) DBFileSize() int64 {
-	var total int64
-	if info, err := os.Stat(s.path); err == nil {
-		total += info.Size()
-	}
-	if info, err := os.Stat(s.path + "-wal"); err == nil {
-		total += info.Size()
-	}
-	return total
-}
-
-// MainFileSize returns only the main .db file size.
-func (s *Store) MainFileSize() int64 {
-	if info, err := os.Stat(s.path); err == nil {
-		return info.Size()
-	}
-	return 0
-}
-
-// SoftLimitTrim shrinks the database when it exceeds limitBytes by deleting non-favorites
-// and VACUUMing. Favorites are never removed. Returns total deleted and whether VACUUM ran.
-func (s *Store) SoftLimitTrim(limitBytes int64) (removed int64, vacuumed bool, err error) {
-	if limitBytes <= 0 {
-		return 0, false, nil
-	}
-	for attempt := 0; attempt < 4; attempt++ {
-		// Measure the real on-disk footprint (main file + WAL), since recent writes
-		// may not have been checkpointed into the main file yet.
-		if s.DBFileSize() <= limitBytes {
-			break
-		}
-		total, favs, err := s.CountRepos()
-		if err != nil {
-			return removed, vacuumed, err
-		}
-		nonFav := total - favs
-		if nonFav <= 0 {
-			break
-		}
-		batch := int(nonFav) * 15 / 100
-		if batch < 50 {
-			batch = 50
-		}
-		if batch > int(nonFav) {
-			batch = int(nonFav)
-		}
-		n, err := s.PruneNonFavorite(batch)
-		if err != nil {
-			return removed, vacuumed, err
-		}
-		removed += n
-		if n == 0 {
-			break
-		}
-		if err := s.Vacuum(); err != nil {
-			return removed, vacuumed, err
-		}
-		vacuumed = true
-	}
-	return removed, vacuumed, nil
-}
-
-// Vacuum compacts the database and truncates the WAL.
-func (s *Store) Vacuum() error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if _, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`VACUUM`); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
-	return err
-}
-
-// Optimize runs PRAGMA optimize and a passive WAL checkpoint.
-func (s *Store) Optimize() error {
-	if _, err := s.db.Exec(`PRAGMA optimize`); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
-	return err
-}
-
-// IntegrityCheck runs SQLite's quick/full integrity check; returns "ok" on success.
-func (s *Store) IntegrityCheck() (string, error) {
-	var res string
-	if err := s.db.QueryRow(`PRAGMA integrity_check`).Scan(&res); err != nil {
-		return "", err
-	}
-	return res, nil
-}
-
-func (s *Store) vacuumInto(dest string) error {
-	if _, err := os.Stat(dest); err == nil {
-		return fmt.Errorf("backup destination already exists: %s", dest)
-	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
-		return err
-	}
-	// VACUUM INTO accepts a bound parameter and produces a consistent compact snapshot.
-	if _, err := s.db.Exec(`VACUUM INTO ?`, dest); err != nil {
-		return err
-	}
-	return nil
-}
-
-// Backup creates a consistent snapshot in backupDir and rotates old snapshots (keep newest).
-func (s *Store) Backup(backupDir string, keep int) (string, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := os.MkdirAll(backupDir, 0o750); err != nil {
-		return "", err
-	}
-	base := fmt.Sprintf("openatlas-%s.db", time.Now().UTC().Format("20060102-150405.000"))
-	dest := filepath.Join(backupDir, base)
-	if err := s.vacuumInto(dest); err != nil {
-		return "", err
-	}
-	if keep < 1 {
-		keep = 1
-	}
-	pruneBackups(backupDir, keep)
-	return dest, nil
-}
-
-func pruneBackups(dir string, keep int) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	var names []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		n := e.Name()
-		if strings.HasPrefix(n, "openatlas-") && strings.HasSuffix(n, ".db") {
-			names = append(names, n)
-		}
-	}
-	sort.Strings(names)
-	if len(names) <= keep {
-		return
-	}
-	for _, n := range names[:len(names)-keep] {
-		_ = os.Remove(filepath.Join(dir, n))
-	}
-}
-
-// FTSStaleCount returns how many FTS rows do not match the repos table (diagnostics/tests).
-func (s *Store) FTSStaleCount() (int, error) {
-	var total, matched int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM repos`).Scan(&total); err != nil {
-		return 0, err
-	}
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM repos_fts f JOIN repos r ON r.id = f.rowid WHERE f.search_text = r.search_text`).Scan(&matched); err != nil {
-		return 0, err
-	}
-	return int(math.Abs(float64(total - matched))), nil
-}
-
-// ResetFTS rebuilds the FTS index from repos (maintenance tool).
-func (s *Store) ResetFTS() error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if _, err := s.db.Exec(`DELETE FROM repos_fts`); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`INSERT INTO repos_fts(rowid, search_text) SELECT id, search_text FROM repos`)
-	return err
-}

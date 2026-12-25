@@ -1,0 +1,29 @@
+# Runtime-only image for the Linux Server deployment package.
+# The Server ZIP contains the prebuilt Linux amd64 `openatlas` binary at its root;
+# packaging copies this file to deploy/Dockerfile so the same docker-compose.yml
+# (build context `..`) builds from a self-contained Server package without Go sources.
+
+FROM alpine:3.21
+# alpine:3.21 already ships ca-certificates-bundle (/etc/ssl/certs/ca-certificates.crt)
+# and BusyBox wget (used by HEALTHCHECK); no build-time apk network access is needed.
+RUN addgroup -S -g 10001 openatlas \
+    && adduser -S -D -H -u 10001 -G openatlas openatlas \
+    && mkdir -p /data \
+    && chown -R openatlas:openatlas /data
+
+COPY openatlas /usr/local/bin/openatlas
+
+USER openatlas:openatlas
+ENV OPENATLAS_DATA_DIR=/data \
+    OPENATLAS_LISTEN=0.0.0.0:8080 \
+    OPENATLAS_REFRESH_HOURS=12 \
+    OPENATLAS_TOTAL_BUDGET_MB=1024 \
+    OPENATLAS_DB_SOFT_LIMIT_MB=700
+VOLUME ["/data"]
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:8080/api/health || exit 1
+
+ENTRYPOINT ["/usr/local/bin/openatlas"]
+CMD ["serve"]

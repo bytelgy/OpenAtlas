@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import httpx
@@ -33,18 +34,28 @@ def main() -> int:
     checks = {}
     try:
         rt = work / "runtime.json"
-        deadline = time.time() + 20
+        deadline = time.time() + 30
         while time.time() < deadline and not rt.exists():
             time.sleep(0.05)
         startup_ms = (time.perf_counter() - t0) * 1000
         checks["runtime_created"] = rt.exists()
         data = json.loads(rt.read_text(encoding="utf-8")) if rt.exists() else {}
-        url = data.get("url", "")
-        checks["loopback_url"] = url.startswith("http://127.0.0.1:")
-        base = url.split("/auth/local")[0] if url else ""
+        base = data.get("url") or data.get("base_url", "")
+        checks["loopback_url"] = base.startswith("http://127.0.0.1:")
+        # Obtain a one-time launch URL through the local reopen endpoint,
+        # exactly like a second launch/tray reopen.
+        login_url = ""
+        if base and data.get("control_token"):
+            req = urllib.request.Request(
+                base.rstrip("/") + "/api/app/reopen", method="POST",
+                headers={"X-OpenAtlas-Control": data["control_token"]},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                login_url = json.loads(resp.read().decode("utf-8")).get("login_url", "")
+        checks["reopen_login_url"] = login_url.startswith("/auth/local?token=")
         c = httpx.Client(base_url=base, follow_redirects=False, timeout=10)
-        r = c.get(url.split(base, 1)[1])
-        checks["token_exchange_302"] = r.status_code == 302
+        r = c.get(login_url) if login_url else None
+        checks["token_exchange_302"] = r is not None and r.status_code == 302
         r = c.get("/api/meta")
         checks["meta_local"] = r.status_code == 200 and r.json().get("mode") == "local"
         checks["seed_populated"] = r.status_code == 200 and r.json().get("total_repos", 0) >= 300

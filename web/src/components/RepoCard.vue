@@ -11,6 +11,12 @@ const moreTopics = computed(() => Math.max(0, props.repo.topics.length - 4))
 const pushDate = computed(() => props.repo.github_pushed_at || props.repo.github_updated_at)
 const updatedText = computed(() => formatRelative(pushDate.value))
 const pushedTitle = computed(() => `最近推送：${formatDate(pushDate.value)}`)
+const reviewTitle = computed(() => {
+  const parts: string[] = []
+  if (props.repo.last_reviewed_at) parts.push(`最近复核：${formatDate(props.repo.last_reviewed_at)}`)
+  if (props.repo.invalidated_at) parts.push(`上游已失效：${formatDate(props.repo.invalidated_at)}`)
+  return parts.join(' · ')
+})
 const starsText = computed(() => formatCompact(props.repo.stars))
 const forksText = computed(() => formatCompact(props.repo.forks))
 </script>
@@ -30,6 +36,7 @@ const forksText = computed(() => formatCompact(props.repo.forks))
           <span class="badge badge-cat">{{ repo.category_label }}</span>
           <span v-if="repo.archived" class="badge badge-archived">已归档</span>
           <span v-if="repo.is_fork" class="badge badge-fork">Fork</span>
+          <span v-if="repo.invalidated_at" class="badge badge-invalid" title="上游仓库已不可访问；仅因收藏而保留">已失效</span>
         </div>
       </div>
     </header>
@@ -55,8 +62,8 @@ const forksText = computed(() => formatCompact(props.repo.forks))
       <span v-if="repo.language" class="meta-item">
         <i class="lang-dot" :style="{ backgroundColor: languageColor(repo.language) }"></i>{{ repo.language }}
       </span>
-      <span v-if="repo.license" class="meta-item" :title="'许可证: ' + repo.license">{{ repo.license }}</span>
-      <span class="meta-item meta-updated" :title="pushedTitle">{{ updatedText }}</span>
+      <span v-if="repo.license" class="meta-item" :title="'许可证: ' + (repo.license === 'Other' ? '其他许可证（GitHub 未识别为常见 SPDX 许可证）' : repo.license)">{{ repo.license === 'Other' ? '其他许可证' : repo.license }}</span>
+      <span class="meta-item meta-updated" :title="[pushedTitle, reviewTitle].filter(Boolean).join(' · ')" :class="{ 'is-invalidated': !!repo.invalidated_at }">{{ updatedText }}</span>
     </div>
 
     <footer class="repo-foot">

@@ -44,9 +44,13 @@ async function submit(): Promise<void> {
   } catch (err) {
     if (err instanceof ApiError) {
       if (err.status === 429) {
-        const wait = err.retryAfter || 60
-        startCooldown(wait)
-        errorMessage.value = `登录失败次数过多，请在 ${wait} 秒后重试`
+        if (err.code === 'login_busy') {
+          errorMessage.value = '当前登录请求较多，请稍后重试'
+        } else {
+          const wait = err.retryAfter || 60
+          startCooldown(wait)
+          errorMessage.value = `登录失败次数过多，请在 ${wait} 秒后重试`
+        }
       } else if (err.status === 401) {
         errorMessage.value = '用户名或密码错误'
       } else if (err.status === 404) {

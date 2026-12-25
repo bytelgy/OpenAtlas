@@ -29,12 +29,10 @@ func ShowFatal(title, message string) {
 	fmt.Fprintf(os.Stderr, "OpenAtlas: %s: %s\n", title, message)
 }
 
-// acquireSingleInstance uses an advisory flock on <dataDir>/openatlas.lock (non-Windows local mode).
-func acquireSingleInstance(dataDir string) (release func(), already bool, err error) {
-	if err := os.MkdirAll(dataDir, 0o750); err != nil {
-		return nil, false, err
-	}
-	path := filepath.Join(dataDir, "openatlas.lock")
+// acquireDataDirLock uses an advisory flock on <dataDir>/.openatlas.lock so
+// local, serve and maint modes cannot write the same data directory concurrently.
+func acquireDataDirLock(dataDir string) (release func(), already bool, err error) {
+	path := filepath.Join(dataDir, lockFileName)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, false, err

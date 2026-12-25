@@ -95,12 +95,19 @@ func TestUpsertValidationAndFTS(t *testing.T) {
 		t.Fatalf("FTS Chinese query got %d items, want repo 1", len(res.Items))
 	}
 	// 2-rune word: trigram cannot index it, must fall back to LIKE.
-	res, err = s.ListRepos(model.ListQuery{Q: "机器", Page: 1, PageSize: 24, Archived: "exclude", Sort: "relevance"})
+	// ("机器" is intentionally broad now because AI records index the synonym 机器学习.)
+	res, err = s.ListRepos(model.ListQuery{Q: "视觉", Page: 1, PageSize: 24, Archived: "exclude", Sort: "relevance"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(res.Items) != 1 || res.Items[0].ID != 1 {
 		t.Fatalf("short Chinese LIKE query got %d items, want repo 1", len(res.Items))
+	}
+	// Category synonym search: Chinese "机器人" finds robotics records via indexed labels,
+	// and "数据库" matches both description and the data-category synonym labels.
+	res, err = s.ListRepos(model.ListQuery{Q: "数据库", Page: 1, PageSize: 24, Archived: "exclude", Sort: "relevance"})
+	if err != nil || len(res.Items) == 0 {
+		t.Fatalf("synonym Chinese query got %d items err=%v", len(res.Items), err)
 	}
 	// Multi-word FTS AND.
 	res, err = s.ListRepos(model.ListQuery{Q: "MCP database", Page: 1, PageSize: 24, Archived: "exclude", Sort: "relevance"})
@@ -332,7 +339,9 @@ func TestSoftLimitTrimKeepsFavorites(t *testing.T) {
 		}
 	}
 	before := s.DBFileSize()
-	removed, vacuumed, err := s.SoftLimitTrim(30 * 1024)
+	// Protected top-N-per-category records (all rows are in one category) set the floor;
+	// ask for 70% of the original size which is reachable after removing the low-star tail.
+	removed, vacuumed, err := s.SoftLimitTrim(before * 70 / 100)
 	if err != nil {
 		t.Fatalf("SoftLimitTrim: %v", err)
 	}
@@ -354,6 +363,15 @@ func TestSoftLimitTrimKeepsFavorites(t *testing.T) {
 	}
 	if s.DBFileSize() >= before {
 		t.Fatalf("DB size did not shrink: before=%d after=%d", before, s.DBFileSize())
+	}
+	// An unreachable soft limit (below the preserved-floor footprint) must report an
+	// explicit error instead of pretending success, while favorites remain intact.
+	if _, _, err := s.SoftLimitTrim(4 * 1024); err == nil {
+		t.Fatalf("unreachable soft limit must return ErrRepoCapExceeded")
+	}
+	_, favs, _ = s.CountRepos()
+	if favs != 2 {
+		t.Fatalf("favorites lost after failed soft trim: %d", favs)
 	}
 }
 
@@ -460,7 +478,7 @@ func TestFacetsCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cats) != 11 || len(rts) != 6 {
+	if len(cats) != 19 || len(rts) != 6 {
 		t.Fatalf("facets len cats=%d rts=%d", len(cats), len(rts))
 	}
 	var sum int64

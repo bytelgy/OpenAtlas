@@ -313,8 +313,8 @@ func TestToRawRepoValidationAndSanitization(t *testing.T) {
 	if !ok {
 		t.Fatal("valid repo rejected")
 	}
-	if len([]rune(raw.Description)) != 2000 {
-		t.Fatalf("description rune len=%d, want truncated to 2000", len([]rune(raw.Description)))
+	if len([]rune(raw.Description)) != 600 {
+		t.Fatalf("description rune len=%d, want truncated to 600", len([]rune(raw.Description)))
 	}
 	if strings.ContainsAny(raw.Description, "\x00\x01") {
 		t.Fatalf("control chars not stripped")
@@ -328,6 +328,8 @@ func TestToRawRepoValidationAndSanitization(t *testing.T) {
 	invalid := []string{
 		"javascript:alert(1)", "http://github.com/a/b", "https://gitlab.com/a/b", "https://github.com/a",
 		"https://github.com/a/b?x=1", "https://github.com/a/b#frag", "https://user@github.com/a/b", "https://github.com:443/a/b", "",
+		"https://GITHUB.com/a/b/", "https://github.com/a/b/", "https://github.com/a/b/tree/main",
+		"https://github.com/a/other", // must match the item's own full_name
 	}
 	for _, u := range invalid {
 		it.HTMLURL = u
@@ -335,10 +337,10 @@ func TestToRawRepoValidationAndSanitization(t *testing.T) {
 			t.Fatalf("URL %q should be rejected", u)
 		}
 	}
-	for _, u := range []string{"https://github.com/a/b", "https://GITHUB.com/a/b/", "https://github.com/a/b/tree/main"} {
+	for _, u := range []string{"https://github.com/o/r", "https://github.com/O/R"} {
 		it.HTMLURL = u
-		if _, ok := ToRawRepo(it, "x"); !ok {
-			t.Fatalf("URL %q should be accepted", u)
+		if got, ok := ToRawRepo(it, "x"); !ok || got.HTMLURL != "https://github.com/o/r" {
+			t.Fatalf("URL %q should be accepted and canonicalized, got ok=%v url=%q", u, ok, got.HTMLURL)
 		}
 	}
 	if !ValidGitHubURL("https://github.com/a/b") || ValidGitHubURL("http://github.com/a/b") {

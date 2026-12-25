@@ -1,5 +1,6 @@
 import type {
   FavoriteResponse,
+  MaintenanceReport,
   Meta,
   QueryState,
   RepoListResponse,
@@ -151,6 +152,8 @@ function queryToParams(q: QueryState): URLSearchParams {
   if (q.category) p.set('category', q.category)
   if (q.resource_type) p.set('resource_type', q.resource_type)
   if (q.language) p.set('language', q.language)
+  if (q.license) p.set('license', q.license)
+  if (q.fork !== 'exclude') p.set('fork', q.fork)
   if (q.min_stars > 0) p.set('min_stars', String(q.min_stars))
   if (q.updated_days > 0) p.set('updated_days', String(q.updated_days))
   if (q.archived !== 'exclude') p.set('archived', q.archived)
@@ -179,6 +182,10 @@ export function fetchSyncStatus(signal?: AbortSignal): Promise<SyncStatusRespons
 
 export function startSync(): Promise<{ started: boolean; run_id: number; message: string }> {
   return request('/api/sync', { method: 'POST', csrf: true })
+}
+
+export function runMaintenance(): Promise<MaintenanceReport> {
+  return request<MaintenanceReport>('/api/maintenance', { method: 'POST', csrf: true })
 }
 
 export function requestShutdown(): Promise<{ shutting_down: boolean }> {

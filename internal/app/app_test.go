@@ -15,7 +15,9 @@ import (
 	"testing/fstest"
 	"time"
 
+	"openatlas/internal/classifier"
 	"openatlas/internal/database"
+	"openatlas/internal/github"
 	"openatlas/internal/model"
 	"openatlas/internal/server"
 )
@@ -145,14 +147,29 @@ func TestEmbeddedSeedIsPopulated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("embedded seed invalid (still placeholder?): %v", err)
 	}
-	if len(sf.Repos) < 50 {
-		t.Fatalf("embedded seed has only %d repos; expected the real crawled catalog", len(sf.Repos))
+	if len(sf.Repos) < 3000 {
+		t.Fatalf("embedded seed has only %d repos; expected the refreshed full-domain catalog", len(sf.Repos))
 	}
 	if len(seedGZ) < 1000 {
 		t.Fatalf("embedded seed gzip suspiciously small: %d bytes", len(seedGZ))
 	}
 	if sf.GeneratedAt == "" || len(sf.Queries) == 0 {
 		t.Fatalf("seed metadata missing: generated_at=%q queries=%d", sf.GeneratedAt, len(sf.Queries))
+	}
+	if len(sf.DomainQueries) != len(github.DefaultQueries()) || len(sf.Domains) != len(github.Domains) {
+		t.Fatalf("seed query plan mismatch: queries=%d domains=%d want %d/%d",
+			len(sf.DomainQueries), len(sf.Domains), len(github.DefaultQueries()), len(github.Domains))
+	}
+	if sf.DomainQueriesVer != github.DomainQueriesVersion {
+		t.Fatalf("seed domain query version=%q want %q", sf.DomainQueriesVer, github.DomainQueriesVersion)
+	}
+	for _, d := range sf.Domains {
+		if d.ID == "" || d.Queries <= 0 || d.Repos <= 0 {
+			t.Fatalf("seed domain missing coverage: %+v", d)
+		}
+		if d.Category != "" && !classifier.ValidCategory(d.Category) {
+			t.Fatalf("seed domain %s references unknown category %q", d.ID, d.Category)
+		}
 	}
 	ids := map[int64]bool{}
 	for _, r := range sf.Repos {
@@ -188,7 +205,7 @@ func TestRunLocalLifecycleAndWebShutdown(t *testing.T) {
 		default:
 		}
 		info, err := readRuntimeFile(runtimePath)
-		if err != nil || info.URL == "" || info.Addr == "" {
+		if err != nil || info.BaseURL == "" || info.Addr == "" || info.ControlToken == "" {
 			return false
 		}
 		rt = info
@@ -197,12 +214,13 @@ func TestRunLocalLifecycleAndWebShutdown(t *testing.T) {
 	if rt.Version != "1.0.0-test" || rt.PID != os.Getpid() || !strings.HasPrefix(rt.Addr, "127.0.0.1:") {
 		t.Fatalf("runtime info wrong: %+v", rt)
 	}
-	wantPrefix := "http://" + rt.Addr + "/auth/local?token="
-	if !strings.HasPrefix(rt.URL, wantPrefix) {
-		t.Fatalf("runtime URL shape wrong (prefix mismatch)")
+	rawRuntime, _ := os.ReadFile(runtimePath)
+	if strings.Contains(string(rawRuntime), "/auth/local?token=") || strings.Contains(string(rawRuntime), "launch") {
+		t.Fatalf("runtime.json must not persist a launch token/URL: %s", rawRuntime)
 	}
-	if strings.Contains(rt.URL, rt.Addr+"/?") {
-		t.Fatalf("unexpected URL format")
+	loginURL, err := reopenExistingInstance(rt)
+	if err != nil || !strings.HasPrefix(loginURL, rt.BaseURL+"/auth/local?token=") {
+		t.Fatalf("reopenExistingInstance url=%q err=%v", loginURL, err)
 	}
 	// DB and seed bootstrap.
 	if _, err := os.Stat(filepath.Join(dir, "openatlas.db")); err != nil {
@@ -219,8 +237,8 @@ func TestRunLocalLifecycleAndWebShutdown(t *testing.T) {
 		t.Fatalf("unauth meta status=%d, want 401", status)
 	}
 
-	// Launch URL exchanges the token for a session cookie and redirects to /.
-	status, hdr, body := httpDo(t, nil, "GET", rt.URL, nil, nil)
+	// Launch URL exchanges the one-time token for a session cookie and redirects to /.
+	status, hdr, body := httpDo(t, nil, "GET", loginURL, nil, nil)
 	if status != 302 || hdr.Get("Location") != "/" {
 		t.Fatalf("launch URL status=%d location=%q body=%s", status, hdr.Get("Location"), body)
 	}
@@ -233,7 +251,12 @@ func TestRunLocalLifecycleAndWebShutdown(t *testing.T) {
 	if cookieVal == "" {
 		t.Fatalf("launch URL did not set session cookie")
 	}
-	// Token is single-use per request shape: wrong token rejected.
+	// The one-time launch token must be rejected when replayed.
+	status, _, _ = httpDo(t, nil, "GET", loginURL, nil, nil)
+	if status != 401 {
+		t.Fatalf("replayed one-time launch URL status=%d, want 401", status)
+	}
+	// Wrong token rejected.
 	status, _, _ = httpDo(t, nil, "GET", "http://"+rt.Addr+"/auth/local?token=wrong", nil, nil)
 	if status != 401 {
 		t.Fatalf("wrong token status=%d", status)
@@ -367,8 +390,12 @@ func TestRunLocalPortFallbackSecondInstanceAndExitAfter(t *testing.T) {
 		t.Fatalf("first instance unhealthy after second launch: %d", status)
 	}
 
-	// Stop the first instance via its launch token + shutdown API.
-	status, hdr, _ := httpDo(t, nil, "GET", rt.URL, nil, nil)
+	// Stop the first instance via a fresh one-time launch token + shutdown API.
+	freshURL, err := reopenExistingInstance(rt)
+	if err != nil {
+		t.Fatalf("reopen after second instance: %v", err)
+	}
+	status, hdr, _ := httpDo(t, nil, "GET", freshURL, nil, nil)
 	if status != 302 {
 		t.Fatalf("re-auth status=%d", status)
 	}
@@ -604,7 +631,7 @@ func TestRunMaintenance(t *testing.T) {
 func TestRuntimeFileAndConfigHelpers(t *testing.T) {
 	dir := t.TempDir()
 	rtPath := filepath.Join(dir, "runtime.json")
-	info := RuntimeInfo{PID: 4242, URL: "http://127.0.0.1:38124/auth/local?token=secret-token-value", Addr: "127.0.0.1:38124", Version: "x", StartedAt: "2026-12-24T00:00:00Z"}
+	info := RuntimeInfo{PID: 4242, BaseURL: "http://127.0.0.1:38124", Addr: "127.0.0.1:38124", Version: "x", StartedAt: "2026-12-24T00:00:00Z", ControlToken: "control-token-value"}
 	if err := writeRuntimeFile(rtPath, info); err != nil {
 		t.Fatal(err)
 	}
@@ -626,6 +653,20 @@ func TestRuntimeFileAndConfigHelpers(t *testing.T) {
 		if st, err := os.Stat(rtPath); err == nil && st.Mode().Perm()&0o077 != 0 {
 			t.Errorf("runtime.json permissions too open: %v", st.Mode().Perm())
 		}
+	}
+	// Budget defaults and env parsing.
+	if tb, sb := resolveStorageBudget(); tb != 1024*1024*1024 || sb != 700*1024*1024 {
+		t.Errorf("default budget total=%d soft=%d", tb, sb)
+	}
+	t.Setenv("OPENATLAS_TOTAL_BUDGET_MB", "8")
+	t.Setenv("OPENATLAS_DB_SOFT_LIMIT_MB", "99")
+	if tb, sb := resolveStorageBudget(); tb != 8*1024*1024 || sb != 8*1024*1024 {
+		t.Errorf("budget env clamp total=%d soft=%d", tb, sb)
+	}
+	t.Setenv("OPENATLAS_TOTAL_BUDGET_MB", "0")
+	t.Setenv("OPENATLAS_DB_SOFT_LIMIT_MB", "-5")
+	if tb, sb := resolveStorageBudget(); tb != 1024*1024*1024 || sb != 700*1024*1024 {
+		t.Errorf("invalid budget env should fall back: total=%d soft=%d", tb, sb)
 	}
 
 	if resolveVersion("") != Version || resolveVersion(" v2 ") != " v2 " {

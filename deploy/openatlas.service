@@ -2,7 +2,7 @@
 # Adjust paths/users, then copy to /etc/systemd/system/openatlas.service and run:
 #   systemctl daemon-reload && systemctl enable --now openatlas
 #
-# The app binds loopback only; expose it through Caddy/Nginx with HTTPS.
+# The app binds loopback only and trusts the local HTTPS reverse proxy (Caddy/Nginx).
 [Unit]
 Description=OpenAtlas - self-hosted GitHub project atlas
 After=network-online.target
@@ -16,6 +16,11 @@ WorkingDirectory=/var/lib/openatlas
 ExecStart=/opt/openatlas/openatlas serve --data-dir /var/lib/openatlas --listen 127.0.0.1:8080
 Environment=OPENATLAS_DATA_DIR=/var/lib/openatlas
 Environment=OPENATLAS_ALLOWED_HOSTS=atlas.example.com
+Environment=OPENATLAS_TRUST_PROXY=1
+Environment=OPENATLAS_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
+Environment=OPENATLAS_COOKIE_SECURE=true
+Environment=OPENATLAS_TOTAL_BUDGET_MB=1024
+Environment=OPENATLAS_DB_SOFT_LIMIT_MB=700
 # Optional: export a GitHub token in a root-owned env file to raise API rate limits.
 # EnvironmentFile=-/etc/openatlas/openatlas.env
 Restart=on-failure

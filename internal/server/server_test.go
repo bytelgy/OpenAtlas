@@ -80,7 +80,7 @@ func newTestEnv(t *testing.T, mode string, mutate func(cfg *Config), raws []mode
 		}
 	}
 	cfg := Config{
-		Mode: mode, Version: "1.0.0-rc1", WebFS: mapWebFS(),
+		Mode: mode, Version: "1.0.0-rc2", WebFS: mapWebFS(),
 		LocalToken: "test-launch-token-123",
 		Logger:     log.New(io.Discard, "", 0),
 		Now:        func() time.Time { return time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC) },
@@ -195,7 +195,7 @@ func TestNewValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if s.cfg.Version != "1.0.0-rc1" || s.cfg.SessionTTL != 24*time.Hour || s.cfg.RefreshInterval != 12*time.Hour || s.cfg.DBSoftLimit != 700*1024*1024 || s.cfg.MaxRepos != database.DefaultMaxRepos {
+	if s.cfg.Version != "1.0.0-rc2" || s.cfg.SessionTTL != 24*time.Hour || s.cfg.RefreshInterval != 12*time.Hour || s.cfg.DBSoftLimit != 700*1024*1024 || s.cfg.TotalBudget != 1024*1024*1024 || s.cfg.MaxRepos != database.DefaultMaxRepos {
 		t.Fatalf("defaults wrong: %+v", s.cfg)
 	}
 }
@@ -215,7 +215,7 @@ func TestHealthSecurityHeadersAndRouting(t *testing.T) {
 	}
 	var health map[string]any
 	_ = json.Unmarshal(body, &health)
-	if health["status"] != "ok" || health["service"] != "openatlas" || health["version"] != "1.0.0-rc1" || health["time"] != "2026-12-24T12:00:00Z" {
+	if health["status"] != "ok" || health["service"] != "openatlas" || health["version"] != "1.0.0-rc2" || health["time"] != "2026-12-24T12:00:00Z" {
 		t.Fatalf("health body=%v", health)
 	}
 	csp := hdr.Get("Content-Security-Policy")
@@ -336,7 +336,10 @@ func TestHostAndOriginChecks(t *testing.T) {
 	}, testRawRepos())
 	hostCases := map[string]int{
 		"atlas.example.com": 200, "atlas.example.com:443": 200, "sub.internal.example.com": 200, "a.b.internal.example.com:8443": 200,
-		"internal.example.com": 403, "badexample.com": 403, "evil.com": 403, "127.0.0.1:8080": 200, "10.0.0.5": 200, "localhost": 200,
+		"internal.example.com": 403, "badexample.com": 403, "evil.com": 403,
+		// Loopback Host remains allowed for in-host health checks; IP literals are NOT
+		// allowed once an explicit domain allowlist is configured.
+		"127.0.0.1:8080": 200, "10.0.0.5": 403, "localhost": 200,
 	}
 	for host, want := range hostCases {
 		req, _ := http.NewRequest("GET", se.ts.URL+"/api/health", nil)
@@ -422,7 +425,7 @@ func TestHostAndOriginChecks(t *testing.T) {
 func TestLocalAuthFlow(t *testing.T) {
 	e := newTestEnv(t, ModeLocal, nil, nil)
 
-	status, _, body := e.do(t, nil, "GET", "/auth/local", nil, nil)
+	status, hdr, body := e.do(t, nil, "GET", "/auth/local", nil, nil)
 	if status != 401 || decodeErr(t, body).Error.Code != "unauthenticated" {
 		t.Fatalf("missing token status=%d body=%s", status, body)
 	}
@@ -430,21 +433,15 @@ func TestLocalAuthFlow(t *testing.T) {
 	if status != 401 || decodeErr(t, body).Error.Code != "unauthenticated" {
 		t.Fatalf("wrong token status=%d body=%s", status, body)
 	}
-	status, _, body = e.do(t, nil, "GET", "/auth/local?token=test-launch-token-123", nil, nil)
-	if status != 302 {
-		t.Fatalf("valid token status=%d body=%s", status, body)
+	status, hdr, body = e.do(t, nil, "GET", "/auth/local?token=test-launch-token-123", nil, nil)
+	if status != 302 || hdr.Get("Location") != "/" {
+		t.Fatalf("valid token status=%d location=%q body=%s", status, hdr.Get("Location"), body)
 	}
-	// Redirect response needs raw header access; re-request and inspect Set-Cookie.
-	req, _ := http.NewRequest("GET", e.ts.URL+"/auth/local?token=test-launch-token-123", nil)
-	resp, err := e.client.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	// One-time launch token: replaying the same token must be rejected.
+	if status, _, body = e.do(t, nil, "GET", "/auth/local?token=test-launch-token-123", nil, nil); status != 401 || decodeErr(t, body).Error.Code != "unauthenticated" {
+		t.Fatalf("replayed launch token status=%d body=%s", status, body)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/" {
-		t.Fatalf("auth/local redirect status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
-	}
-	cookie := resp.Header.Get("Set-Cookie")
+	cookie := hdr.Get("Set-Cookie")
 	for _, want := range []string{"oa_session=", "HttpOnly", "SameSite=Strict", "Path=/"} {
 		if !strings.Contains(cookie, want) {
 			t.Errorf("local cookie missing %q: %q", want, cookie)
@@ -453,11 +450,13 @@ func TestLocalAuthFlow(t *testing.T) {
 	if strings.Contains(cookie, "Secure") {
 		t.Errorf("local cookie must not be Secure (plain http loopback): %q", cookie)
 	}
-	cookies := resp.Cookies()
-	if len(cookies) == 0 || cookies[0].Name != CookieName || len(cookies[0].Value) < 32 {
-		t.Fatalf("session cookie missing/too short: %v", cookies)
+	if !strings.HasPrefix(cookie, CookieName+"=") {
+		t.Fatalf("session cookie missing: %q", cookie)
 	}
-	sessionCookie := cookies[0].Value
+	sessionCookie := strings.SplitN(strings.SplitN(cookie, ";", 2)[0], "=", 2)[1]
+	if len(sessionCookie) < 32 {
+		t.Fatalf("session cookie too short: %d", len(sessionCookie))
+	}
 
 	// The issued cookie authenticates API calls.
 	status, _, body = e.do(t, nil, "GET", "/api/auth/session", nil, map[string]string{"Cookie": CookieName + "=" + sessionCookie})
@@ -470,8 +469,9 @@ func TestLocalAuthFlow(t *testing.T) {
 		t.Fatalf("session response=%v", sessResp)
 	}
 
-	// POST /api/auth/local equivalent (JSON body and header forms).
-	status, _, body = e.do(t, nil, "POST", "/api/auth/local", []byte(`{"token":"test-launch-token-123"}`), nil)
+	// POST /api/auth/local equivalent (JSON body and header forms), each with a fresh one-time token.
+	tok2, _ := e.srv.IssueLaunchToken()
+	status, _, body = e.do(t, nil, "POST", "/api/auth/local", []byte(`{"token":"`+tok2+`"}`), nil)
 	if status != 200 {
 		t.Fatalf("auth/local API status=%d body=%s", status, body)
 	}
@@ -479,7 +479,12 @@ func TestLocalAuthFlow(t *testing.T) {
 	if sessResp["authenticated"] != true || sessResp["csrf_token"] == "" {
 		t.Fatalf("auth/local API response=%v", sessResp)
 	}
-	status, _, _ = e.do(t, nil, "POST", "/api/auth/local", nil, map[string]string{"X-Launch-Token": "test-launch-token-123"})
+	// Replaying the consumed token via the API is rejected.
+	if status, _, _ := e.do(t, nil, "POST", "/api/auth/local", []byte(`{"token":"`+tok2+`"}`), nil); status != 401 {
+		t.Fatalf("replayed auth/local API token status=%d, want 401", status)
+	}
+	tok3, _ := e.srv.IssueLaunchToken()
+	status, _, _ = e.do(t, nil, "POST", "/api/auth/local", nil, map[string]string{"X-Launch-Token": tok3})
 	if status != 200 {
 		t.Fatalf("auth/local API header token status=%d", status)
 	}
@@ -494,6 +499,13 @@ func TestLocalAuthFlow(t *testing.T) {
 	}
 	if status, _, _ := se.do(t, nil, "POST", "/api/auth/local", []byte(`{"token":"x"}`), nil); status != 404 {
 		t.Fatalf("server /api/auth/local status=%d, want 404", status)
+	}
+	// Reopen endpoint is local-only and requires the control token.
+	if status, _, _ := se.do(t, nil, "POST", "/api/app/reopen", nil, nil); status != 404 {
+		t.Fatalf("server reopen status=%d, want 404", status)
+	}
+	if status, _, _ := e.do(t, nil, "POST", "/api/app/reopen", nil, nil); status != 403 {
+		t.Fatalf("local reopen without control token status=%d, want 403", status)
 	}
 	// Local mode has no password login endpoint.
 	if status, _, _ := e.do(t, nil, "POST", "/api/auth/login", []byte(`{"username":"admin","password":"x"}`), nil); status != 404 {
@@ -814,10 +826,10 @@ func TestMetaSyncShutdownFlow(t *testing.T) {
 	if err := json.Unmarshal(body, &meta); err != nil {
 		t.Fatal(err)
 	}
-	if meta.Version != "1.0.0-rc1" || meta.Mode != "local" || meta.TotalRepos != 0 || meta.FavoriteCount != 0 || meta.DBBytes <= 0 || meta.DBSoftLimit != 700*1024*1024 || meta.MaxRepos != 50000 {
+	if meta.Version != "1.0.0-rc2" || meta.Mode != "local" || meta.TotalRepos != 0 || meta.FavoriteCount != 0 || meta.DBBytes <= 0 || meta.DBSoftLimit != 700*1024*1024 || meta.MaxRepos != 50000 {
 		t.Fatalf("meta fields wrong: %+v", meta)
 	}
-	if len(meta.Categories) != 11 || len(meta.ResourceTypes) != 6 || !meta.Features.LocalShutdown || !meta.Features.CanSync || meta.SyncRunning || meta.LastSync != nil {
+	if len(meta.Categories) != 19 || len(meta.ResourceTypes) != 6 || !meta.Features.LocalShutdown || !meta.Features.CanSync || meta.SyncRunning || meta.LastSync != nil || meta.LastSuccess != nil || meta.Storage.BudgetBytes != 1024*1024*1024 || meta.Storage.TotalBytes <= 0 {
 		t.Fatalf("meta facets/features wrong: %+v", meta)
 	}
 	if meta.ServerTime != "2026-12-24T12:00:00Z" {

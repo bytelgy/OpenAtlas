@@ -13,7 +13,8 @@ type Category struct {
 	Label string `json:"label"`
 }
 
-// Categories is the fixed, ordered category taxonomy (11 entries).
+// Categories is the fixed, ordered category taxonomy. This is the single source of
+// truth for category IDs/labels; the frontend reads it from /api/meta.
 var Categories = []Category{
 	{"ai", "AI 与智能体"},
 	{"devtools", "开发工具"},
@@ -23,19 +24,28 @@ var Categories = []Category{
 	{"security", "安全与隐私"},
 	{"mobile", "移动与桌面"},
 	{"automation", "自动化与效率"},
+	{"robotics", "机器人与 ROS"},
+	{"embedded", "嵌入式与电子"},
+	{"systems", "系统与网络"},
+	{"games", "游戏与图形"},
+	{"engineering", "工业与工程设计"},
+	{"gis", "地理信息与测绘"},
 	{"media", "媒体与设计"},
 	{"science", "科学与教育"},
+	{"health", "医疗与健康"},
+	{"finance", "金融科技"},
 	{"other", "其他项目"},
 }
 
-// ResourceTypes is the fixed, ordered resource-type taxonomy.
+// ResourceTypes is the fixed, ordered resource-type taxonomy. "project" deliberately
+// means a public GitHub repository, not a verified open-source license conclusion.
 var ResourceTypes = []Category{
 	{"mcp", "MCP 服务"},
 	{"skill", "Skill 技能"},
 	{"agent", "Agent 智能体"},
 	{"plugin", "插件"},
 	{"prompt", "Prompt 提示词"},
-	{"project", "开源项目"},
+	{"project", "公开项目"},
 }
 
 var categoryLabels = func() map[string]string {
@@ -54,6 +64,39 @@ var resourceLabels = func() map[string]string {
 	return m
 }()
 
+// searchAliases adds common Chinese/English synonyms to the FTS search_text so
+// searching a category label or everyday synonym finds the same category.
+var categorySearchAliases = map[string][]string{
+	"ai":          {"人工智能", "机器学习", "深度学习", "大模型", "智能体", "ai", "llm"},
+	"devtools":    {"开发工具", "开发者工具", "命令行", "cli"},
+	"web":         {"前端", "后端", "网页", "web", "frontend", "backend"},
+	"infra":       {"基础设施", "云原生", "运维", "容器", "devops"},
+	"data":        {"数据", "数据库", "数据分析", "大数据", "database"},
+	"security":    {"安全", "网络安全", "隐私", "加密", "security"},
+	"mobile":      {"移动端", "桌面应用", "桌面端", "安卓", "android", "desktop"},
+	"automation":  {"自动化", "工作流", "效率", "工业自动化", "rpa"},
+	"robotics":    {"机器人", "ros", "ros2", "激光雷达", "导航", "robotics"},
+	"embedded":    {"嵌入式", "单片机", "固件", "电子", "硬件", "embedded", "firmware"},
+	"systems":     {"系统", "操作系统", "网络", "内核", "systems", "os", "networking"},
+	"games":       {"游戏", "游戏引擎", "图形", "games", "game", "gamedev"},
+	"engineering": {"工业软件", "工程设计", "电子设计", "计算机辅助", "cad", "cae", "eda"},
+	"gis":         {"地理信息", "测绘", "地图", "遥感", "gis", "geospatial"},
+	"media":       {"媒体", "设计", "图像", "视频", "音频", "media", "design"},
+	"science":     {"科学", "教育", "教程", "学习", "science", "education"},
+	"health":      {"医疗", "健康", "医学", "生物信息", "health", "medical"},
+	"finance":     {"金融", "金融科技", "交易", "股票", "记账", "finance", "fintech"},
+	"other":       {"其他", "其他项目", "other"},
+}
+
+var resourceSearchAliases = map[string][]string{
+	"mcp":     {"mcp 服务", "mcp", "model context protocol"},
+	"skill":   {"skill 技能", "技能", "skill", "claude skill"},
+	"agent":   {"agent 智能体", "智能体", "agent"},
+	"plugin":  {"插件", "plugin"},
+	"prompt":  {"提示词", "prompt"},
+	"project": {"公开项目", "开源项目", "项目", "project"},
+}
+
 func CategoryLabel(id string) string {
 	if v, ok := categoryLabels[id]; ok {
 		return v
@@ -61,11 +104,31 @@ func CategoryLabel(id string) string {
 	return categoryLabels["other"]
 }
 
+// ValidCategory reports whether id is a known category ID.
+func ValidCategory(id string) bool {
+	_, ok := categoryLabels[id]
+	return ok
+}
+
+// ValidResourceType reports whether id is a known resource type ID.
+func ValidResourceType(id string) bool {
+	_, ok := resourceLabels[id]
+	return ok
+}
+
 func ResourceLabel(id string) string {
 	if v, ok := resourceLabels[id]; ok {
 		return v
 	}
 	return resourceLabels["project"]
+}
+
+// SearchTextLabels returns Chinese labels and common synonyms for search indexing.
+func SearchTextLabels(category, resourceType string) string {
+	parts := []string{CategoryLabel(category), ResourceLabel(resourceType)}
+	parts = append(parts, categorySearchAliases[category]...)
+	parts = append(parts, resourceSearchAliases[resourceType]...)
+	return strings.Join(parts, " ")
 }
 
 type categoryRule struct {
@@ -78,11 +141,13 @@ var categoryRules = []categoryRule{
 		"artificial intelligence", "machine learning", "deep learning", "neural network", "neural networks",
 		"llm", "llms", "large language model", "large language models", "generative ai", "genai", "ai",
 		"openai", "chatgpt", "claude", "gemini", "llama", "rag", "retrieval augmented generation",
-		"stable diffusion", "computer vision", "nlp", "natural language processing", "pytorch", "tensorflow",
+		"stable diffusion", "computer vision", "machine vision", "opencv", "object detection", "image recognition",
+		"nlp", "natural language processing", "pytorch", "tensorflow",
 		"hugging face", "huggingface", "transformer", "transformers", "reinforcement learning", "agent",
 		"agents", "agentic", "mcp", "model context protocol", "embedding", "embeddings", "vector database",
 		"fine-tuning", "finetuning", "inference", "speech recognition", "text-to-speech", "text to speech",
 		"voice cloning", "ai agent", "ai agents", "机器学习", "深度学习", "人工智能", "大模型", "智能体", "神经网络", "提示词",
+		"机器视觉", "图像识别",
 	}},
 	{"devtools", []string{
 		"cli", "command line", "command-line", "terminal", "ide", "vscode", "vim", "neovim", "linter", "lint",
@@ -128,7 +193,45 @@ var categoryRules = []categoryRule{
 		"automation", "automate", "workflow", "workflow automation", "rpa", "cron", "scheduler", "n8n", "zapier",
 		"scraper", "web scraping", "scraping", "bot", "bots", "productivity", "browser automation",
 		"task automation", "playwright", "puppeteer", "selenium", "home assistant", "iot", "smart home",
-		"workflow engine", "webhook", "webhooks", "自动化", "工作流", "效率",
+		"workflow engine", "webhook", "webhooks", "industrial automation", "industrial control", "plc", "scada",
+		"hmi", "modbus", "opc ua", "自动化", "工作流", "效率", "工业自动化", "工业控制",
+	}},
+	{"robotics", []string{
+		"robot", "robots", "robotics", "ros", "ros2", "ros 2", "rviz", "gazebo", "isaac sim", "isaac lab",
+		"slam", "visual slam", "lidar", "robot navigation", "autonomous navigation", "motion planning",
+		"path planning", "manipulator", "kinematics", "humanoid", "quadruped", "uav", "drone", "drones",
+		"px4", "ardupilot", "autoware", "机器人", "激光雷达", "自动导航", "运动规划",
+	}},
+	{"embedded", []string{
+		"embedded", "firmware", "microcontroller", "microcontrollers", "mcu", "arduino", "esp32", "esp8266",
+		"stm32", "nrf52", "rp2040", "platformio", "rtos", "freertos", "zephyr", "bare metal", "bare-metal",
+		"fpga", "verilog", "vhdl", "electronics", "electronic", "sensors", "uart", "i2c", "spi", "can bus",
+		"嵌入式", "单片机", "固件", "电子",
+	}},
+	{"systems", []string{
+		"operating system", "operating systems", "os kernel", "kernel", "linux kernel", "bootloader",
+		"hypervisor", "emulator", "emulators", "virtual machine", "networking", "network", "network stack",
+		"tcp/ip", "tcp", "udp", "dns", "vpn", "wireguard", "tailscale", "openwrt", "firewall", "p2p",
+		"peer-to-peer", "filesystem", "file system", "distributed file system", "protocol", "protocols",
+		"system call", "drivers", "bsd", "unix", "操作系统", "内核", "网络", "网络协议", "文件系统",
+	}},
+	{"games", []string{
+		"game engine", "game engines", "game development", "game dev", "game", "games", "gamedev", "godot",
+		"godot engine", "unreal engine", "unity3d", "unity engine", "pygame", "love2d", "bevy", "minecraft",
+		"game server", "gaming", "indie game", "2d game", "3d game", "游戏", "游戏引擎",
+	}},
+	{"engineering", []string{
+		"cad", "cae", "eda", "kicad", "freecad", "openscad", "pcb", "pcb design", "circuit", "circuits",
+		"electronics design", "schematic", "schematic capture", "finite element", "finite-element", "cfd",
+		"computational fluid dynamics", "cfd meshing", "3d printing", "3d printer", "cnc", "plm",
+		"computer-aided", "computer aided", "meshing", "geometric modeling", "solid modeling", "工业软件",
+		"工程设计", "电子设计", "计算机辅助", "工程制图",
+	}},
+	{"gis", []string{
+		"gis", "geospatial", "geographic information", "geographic information system",
+		"geographic information systems", "cartography", "openstreetmap", "osm", "geojson", "gdal", "qgis",
+		"postgis", "remote sensing", "geocoding", "mapbox", "map data", "vector tiles", "地理信息",
+		"地理信息系统", "测绘", "遥感",
 	}},
 	{"media", []string{
 		"image", "images", "video", "videos", "audio", "music", "design", "graphics", "3d", "animation",
@@ -141,6 +244,16 @@ var categoryRules = []categoryRule{
 		"course", "academic", "paper", "papers", "simulation", "math", "mathematics", "physics", "chemistry",
 		"biology", "astronomy", "notebook", "notebooks", "jupyter", "university", "school", "knowledge",
 		"awesome list", "curated list", "book", "books", "科学", "教育", "教程", "学习",
+	}},
+	{"health", []string{
+		"medical", "healthcare", "health", "clinical", "ehr", "emr", "dicom", "pacs", "bioinformatics",
+		"genomics", "genome", "biomedical", "patient", "patients", "medicine", "pharmaceutical",
+		"drug discovery", "protein", "proteins", "fhir", "hl7", "医疗", "健康", "生物信息", "医学",
+	}},
+	{"finance", []string{
+		"finance", "fintech", "financial", "trading", "stock", "stocks", "investment", "investing", "banking",
+		"payment", "payments", "accounting", "invoice", "invoicing", "quantitative", "backtesting",
+		"algorithmic trading", "portfolio", "cryptocurrency", "blockchain", "defi", "金融", "交易", "股票", "记账",
 	}},
 }
 

@@ -1,7 +1,6 @@
-# syntax=docker/dockerfile:1
-# OpenAtlas server image (Linux, CGO-free static Go binary + embedded web UI).
+# OpenAtlas server image built from source (Linux, CGO-free static Go binary + embedded web UI).
 # Build from the project root:
-#   docker build -f deploy/Dockerfile -t openatlas:1.0.0-rc1 .
+#   docker build -f deploy/Dockerfile -t openatlas:1.0.0-rc2 .
 
 FROM golang:1.26-alpine AS build
 WORKDIR /src
@@ -15,9 +14,8 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags="-s -w" -o /out/openatlas ./cmd/openatlas
 
 FROM alpine:3.21
-# ca-certificates is required for HTTPS calls to the GitHub API.
-RUN apk add --no-cache ca-certificates tzdata \
-    && addgroup -S -g 10001 openatlas \
+# alpine:3.21 already ships ca-certificates-bundle and BusyBox wget; no runtime-stage apk needed.
+RUN addgroup -S -g 10001 openatlas \
     && adduser -S -D -H -u 10001 -G openatlas openatlas \
     && mkdir -p /data \
     && chown -R openatlas:openatlas /data

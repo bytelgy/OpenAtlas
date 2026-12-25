@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/argon2"
+
+	"openatlas/internal/fileperm"
 )
 
 var (
@@ -172,8 +174,7 @@ func WriteAuthFile(path, username, password string) error {
 	if err := os.Rename(tmpName, path); err != nil {
 		return err
 	}
-	_ = os.Chmod(path, 0o600)
-	return nil
+	return fileperm.SecureFile(path)
 }
 
 // LoadAuthFile loads and validates auth.json.
@@ -218,19 +219,43 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
+// MaxSessions bounds the number of concurrent in-memory sessions. When the
+// limit is reached the oldest session is evicted so session creation cannot be
+// used to grow memory without bound.
+const MaxSessions = 64
+
 type SessionManager struct {
-	mu      sync.Mutex
-	sessions map[string]*Session
-	ttl     time.Duration
-	now     func() time.Time
-	lastGC  time.Time
+	mu          sync.Mutex
+	sessions    map[string]*Session
+	ttl         time.Duration
+	now         func() time.Time
+	lastGC      time.Time
+	maxSessions int
 }
 
 func NewSessionManager(ttl time.Duration) *SessionManager {
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
-	return &SessionManager{sessions: map[string]*Session{}, ttl: ttl, now: time.Now}
+	return &SessionManager{sessions: map[string]*Session{}, ttl: ttl, now: time.Now, maxSessions: MaxSessions}
+}
+
+// SetMaxSessions overrides the session cap (used by tests). Non-positive values
+// restore the default.
+func (m *SessionManager) SetMaxSessions(n int) {
+	m.mu.Lock()
+	if n <= 0 {
+		n = MaxSessions
+	}
+	m.maxSessions = n
+	m.mu.Unlock()
+}
+
+// Count returns the number of live sessions.
+func (m *SessionManager) Count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
 }
 
 func (m *SessionManager) ttlOrDefault() time.Duration {
@@ -272,6 +297,28 @@ func (m *SessionManager) Create(user, role string) (*Session, error) {
 	now := m.nowTime().UTC()
 	s := &Session{ID: id, User: user, Role: role, CSRF: csrf, CreatedAt: now, ExpiresAt: now.Add(m.ttlOrDefault())}
 	m.mu.Lock()
+	for sid, old := range m.sessions {
+		if !now.Before(old.ExpiresAt) {
+			delete(m.sessions, sid)
+		}
+	}
+	limit := m.maxSessions
+	if limit <= 0 {
+		limit = MaxSessions
+	}
+	for len(m.sessions) >= limit {
+		var oldestID string
+		var oldest time.Time
+		for sid, old := range m.sessions {
+			if oldestID == "" || old.CreatedAt.Before(oldest) {
+				oldestID, oldest = sid, old.CreatedAt
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(m.sessions, oldestID)
+	}
 	m.sessions[id] = s
 	m.gcLocked(now)
 	m.mu.Unlock()
@@ -380,16 +427,34 @@ func (l *LoginLimiter) Allow(ip string) (bool, time.Duration) {
 	return true, 0
 }
 
+// MaxLimiterEntries bounds the login-failure table. Stale entries are pruned
+// first; if the table is still full the oldest entry is evicted so spoofed
+// source addresses cannot grow memory without bound.
+const MaxLimiterEntries = 4096
+
 // RecordFailure increments consecutive failures and starts a lockout at maxFailures.
 func (l *LoginLimiter) RecordFailure(ip string) {
 	now := l.nowTime()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.entries) > 10000 {
+	if len(l.entries) >= MaxLimiterEntries {
 		for k, v := range l.entries {
 			if now.After(v.blockedUntil) && now.Sub(v.firstFail) > l.window {
 				delete(l.entries, k)
 			}
+		}
+		for len(l.entries) >= MaxLimiterEntries {
+			var oldestKey string
+			var oldest time.Time
+			for k, v := range l.entries {
+				if oldestKey == "" || v.firstFail.Before(oldest) {
+					oldestKey, oldest = k, v.firstFail
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(l.entries, oldestKey)
 		}
 	}
 	e, ok := l.entries[ip]
@@ -401,6 +466,13 @@ func (l *LoginLimiter) RecordFailure(ip string) {
 	if e.failures >= l.maxFailures {
 		e.blockedUntil = now.Add(l.lockout)
 	}
+}
+
+// Count returns the number of tracked entries (used by tests).
+func (l *LoginLimiter) Count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.entries)
 }
 
 func (l *LoginLimiter) RecordSuccess(ip string) {

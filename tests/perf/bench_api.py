@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import httpx
@@ -67,7 +68,8 @@ def wait_runtime(data_dir: Path, proc: subprocess.Popen, timeout: float = 30.0) 
         if path.exists():
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                if data.get("url"):
+                if data.get("url") or data.get("base_url"):
+                    data["url"] = data.get("url") or data.get("base_url")
                     return data, (time.perf_counter() - t0) * 1000
             except Exception:
                 pass
@@ -103,12 +105,18 @@ def main() -> int:
     client: httpx.Client | None = None
     try:
         runtime, startup_ms = wait_runtime(run_dir, proc)
-        url = runtime["url"]
-        port = int(url.rsplit(":", 1)[1].split("/")[0])
-        base = f"http://127.0.0.1:{port}"
-        # Exchange launch token for a session cookie (same flow as the browser).
+        base = runtime["url"].rstrip("/")
+        port = int(base.rsplit(":", 1)[1].split("/")[0])
+        # Obtain a fresh one-time launch URL via the local reopen endpoint
+        # (same flow as a second launch/tray reopen), then exchange it for a cookie.
+        req = urllib.request.Request(
+            base + "/api/app/reopen", method="POST",
+            headers={"X-OpenAtlas-Control": runtime["control_token"]},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            login_path = json.loads(resp.read().decode("utf-8")).get("login_url", "")
         client = httpx.Client(base_url=base, follow_redirects=False, timeout=30.0)
-        r = client.get(url.split(base, 1)[1] if url.startswith(base) else "/")
+        r = client.get(login_path)
         if r.status_code != 302:
             raise RuntimeError(f"token exchange failed status={r.status_code}")
         ps = psutil.Process(proc.pid)
@@ -125,16 +133,16 @@ def main() -> int:
         endpoints: list[tuple[str, str, float]] = [
             ("health", "/api/health", 50.0),
             ("meta", "/api/meta", 50.0),
-            ("list_default", "/api/repos?page=1&page_size=24", 150.0),
-            ("list_page50", "/api/repos?page=50&page_size=24&sort=stars", 200.0),
-            ("search_fts_single", "/api/repos?q=mcp&page=1&page_size=24", 250.0),
-            ("search_fts_and", "/api/repos?q=kubernetes+docker&page=1&page_size=24", 250.0),
-            ("search_fts_phrase", "/api/repos?q=" + urllib.parse.quote("model context protocol") + "&page=1&page_size=24", 250.0),
-            ("search_fts_cjk", "/api/repos?q=" + urllib.parse.quote("机器人") + "&page=1&page_size=24", 250.0),
-            ("search_like_short", "/api/repos?q=ai&page=1&page_size=24", 400.0),
-            ("filter_category_sort", "/api/repos?category=ai&sort=stars&page=2&page_size=24", 200.0),
-            ("filter_updated_stars", "/api/repos?updated_days=30&min_stars=1000&sort=pushed&page=1&page_size=24", 200.0),
-            ("favorite_filter_empty", "/api/repos?favorite=1&page=1&page_size=24", 150.0),
+            ("list_default", "/api/repos?page=1&page_size=24", 100.0),
+            ("list_page50", "/api/repos?page=50&page_size=24&sort=stars", 100.0),
+            ("search_fts_single", "/api/repos?q=mcp&page=1&page_size=24", 100.0),
+            ("search_fts_and", "/api/repos?q=kubernetes+docker&page=1&page_size=24", 100.0),
+            ("search_fts_phrase", "/api/repos?q=" + urllib.parse.quote("model context protocol") + "&page=1&page_size=24", 100.0),
+            ("search_fts_cjk", "/api/repos?q=" + urllib.parse.quote("机器人") + "&page=1&page_size=24", 100.0),
+            ("search_like_short", "/api/repos?q=ai&page=1&page_size=24", 150.0),
+            ("filter_category_sort", "/api/repos?category=ai&sort=stars&page=2&page_size=24", 100.0),
+            ("filter_updated_stars", "/api/repos?updated_days=30&min_stars=1000&sort=pushed&page=1&page_size=24", 100.0),
+            ("favorite_filter_empty", "/api/repos?favorite=1&page=1&page_size=24", 100.0),
             ("repo_detail", f"/api/repos/{repo_id}", 50.0),
         ]
 
@@ -214,7 +222,7 @@ def main() -> int:
             "wall_sec": round(wall, 3),
             "qps": round(len(thread_lat) / wall, 1) if wall > 0 else 0,
             "sample_errors": errors[:5],
-            "pass": len(errors) == 0 and conc["p95_ms"] <= 450.0,
+            "pass": len(errors) == 0 and conc["p95_ms"] <= 400.0,
         })
         print(f"concurrent {args.threads}x{args.per_thread} qps={conc['qps']} p95={conc['p95_ms']}ms errors={len(errors)} pass={conc['pass']}", flush=True)
 
@@ -228,20 +236,24 @@ def main() -> int:
         log_bytes = sum(p.stat().st_size for p in (run_dir / "logs").glob("*")) if (run_dir / "logs").exists() else 0
         vm = psutil.virtual_memory()
 
+        meta_json = client.get("/api/meta").json()
         thresholds = {
-            "startup_ms_max": 5000,
-            "rss_mb_max": 300,
-            "p95_default_ms": 150,
-            "p95_search_ms": 250,
-            "p95_short_like_ms": 400,
-            "p95_concurrent_4clients_ms": 450,
+            "startup_ms_max": 1500,
+            "idle_rss_mb_max": 120,
+            "browse_rss_mb_max": 200,
+            "p95_default_ms": 100,
+            "p95_search_ms": 100,
+            "p95_short_like_ms": 150,
+            "p95_concurrent_4clients_ms": 400,
             "qps_min": 15,
         }
         checks = {
-            "startup_within_5s": startup_ms <= thresholds["startup_ms_max"],
-            "rss_within_300mb": rss / (1024 * 1024) <= thresholds["rss_mb_max"],
+            "startup_within_1_5s": startup_ms <= thresholds["startup_ms_max"],
+            "idle_rss_within_120mb": rss_after_start / (1024 * 1024) <= thresholds["idle_rss_mb_max"],
+            "browse_rss_within_200mb": rss / (1024 * 1024) <= thresholds["browse_rss_mb_max"],
             "all_latency_thresholds_pass": all(v["pass"] for v in latencies.values()),
             "concurrent_pass": conc["pass"],
+            "concurrent_zero_errors": conc["errors"] == 0,
             "concurrent_qps_min": conc["qps"] >= thresholds["qps_min"],
             "db_footprint_under_soft_limit": (db_main + db_wal) < 700 * 1024 * 1024,
         }
@@ -258,7 +270,8 @@ def main() -> int:
                 "python": platform.python_version(),
             },
             "dataset": {
-                "repos_total_in_db": total_all,
+                "repos_total_in_db": meta_json.get("total_repos", -1),
+                "default_list_total": total_all,
                 "db_main_bytes_before": before_files.get("openatlas.db", 0),
                 "db_wal_bytes_before": before_files.get("openatlas.db-wal", 0),
             },
