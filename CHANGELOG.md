@@ -2,6 +2,39 @@
 
 All notable changes to OpenAtlas are documented in this file.
 
+## [1.0.0-rc3] — 2026-12-26
+
+RC3 最终收尾候选版，以 `1.0.0-rc2`（tag `v1.0.0-rc2` @ `38ef518`）为基线，完成 RC2 独立审查后的最终收尾任务。**仍为 Release Candidate，不是 GA，未公开发布**。保留 Go + SQLite + Vue 架构、无新增运行时依赖、无 AI/付费服务/多用户体系；RC1、RC2 归档包保持只读未改动。
+
+### Fixed / Changed (RC3)
+
+- **25k 性能瓶颈优化（schema v3）**：`internal/database/store.go` 升级 `CurrentSchemaVersion=3`，新增 5 个默认列表部分覆盖索引（stars、category+stars、favorite+stars、pushed 表达式、短词 search 覆盖索引），`applySchemaV3()` 在单事务中建索引并执行 `ANALYZE repos`；`maintenance.go` 的 `Optimize()` 增加 `ANALYZE`；`app/seed.go` 导入种子后 `ANALYZE`；短词/普通默认列表查询对唯一索引路径使用 `INDEXED BY idx_repos_default_search_rank` 窗口取 ID + 主键回取快路径。未降低任何验收阈值、未删除失败数据。
+- **真实轮转复核实机验证**：基于生产 `internal/collector`、`internal/database`、`internal/github` 包（非 mock）真实调用 GitHub API，在可控历史时间条件下验证真实失效/404、404 收藏保留并写 `invalidated_at`、非收藏 404 删除、真实限流 403 等待重试成功、被限流/失败查询后的延迟重试 `next_retry_at` 与自动维护/备份；失败尝试保留为证据。
+- **Docker 容器内真实 GitHub 同步**：在 Ubuntu 22.04 QEMU guest 的真实 Docker 中构建并运行 `openatlas:1.0.0-rc3`，容器内完成 80/80 匿名 GitHub 同步（success、requests 87、seen/upserted 7300、new 2、约 659 s）；TLS 证书校验保持开启（环境出网网关 CA 以只读文件挂载，不关闭校验；不挂载时连接按预期失败）。同步期间搜索、分类/默认浏览、详情、收藏、退出重登与维护全部可用。
+- **审阅包脱敏修复**：共享脱敏器支持任意层反斜杠/正斜杠转义，覆盖嵌套 JSON 字符串中的 Windows 本地绝对路径；独立扫描规则同步加强，并纳入 RC3 打包后校验。
+- **版本与文档收尾**：版本号更新为 `1.0.0-rc3` 并重建 `web/dist`；更新 README、部署指南、安装维护说明及 `docs/10`–`docs/14`；新增 `docs/13` 最终验收、`docs/14` 遗留问题与发布建议，以及审阅包 Windows 人工验收操作清单。
+- **质量与安全检查**：重新执行 `go vet`、`staticcheck`（RC2 6 条基线全部修复，最终 0 条）、`go test ./...`、`govulncheck`（源码 + Windows/Linux 二进制均无漏洞）、依赖许可证审查、`npm audit`（registry.npmjs.org 全量/生产 0 漏洞；npmmirror 404 失败记录保留），复跑 Windows E2E、HTTP 安全、无参数冒烟、RC1/RC2→RC3 升级、备份恢复与 1 MiB 预算回归。
+
+### Verification summary (1.0.0-rc3)
+
+| 检查 | 结果 |
+|---|---|
+| `go vet` / `staticcheck` / `go test ./... -count=1` | 全部 PASS（staticcheck 0 条；RC2 基线 6 条已修复） |
+| `govulncheck`（源码 + Windows/Linux 二进制） | 均 `No vulnerabilities found`（v1.11.0） |
+| 依赖许可证 / `npm audit` | Go 随包 21 模块 + 前端 99 包 0 问题；npm 生产/全量 0 漏洞（npmmirror 404 失败保留） |
+| 最终 RC3 Windows 二进制哈希 | `7215752bd11aa7bf48c58014641e62fd7944baf10efd4a4493b97394d31f3a00` |
+| Playwright E2E（最终 exe） | 81/81 PASS，首屏 486.7 ms，30.32 s |
+| HTTP 安全回归（最终 exe） | 190/190 PASS，15.45 s |
+| 无参数双击冒烟 | 9/9 PASS（startup 2601.5 ms 首次初始化） |
+| 25k 性能（最终 exe，5 次重复） | 5/5 PASS；四并发 P95 112.5–149.2 ms、QPS 63.9–71.5、0 错误；短词 P95 46.8–55.4 ms；page50 P95 2.66–3.18 ms；startup 972.0–1135.5 ms；idle RSS 58.3–58.9 MB；browse RSS 61.5–61.9 MB；DB 64.68 MB+WAL 11.42 MB |
+| 25k 深分页（最终 exe） | stars 第 900 页 P95 4.89 ms；短词深页（offset 6000）P50 46.66 / P95 56.63 ms；越界页 200 + total 22537 + items 0 |
+| 升级 / 恢复 / 预算 | RC1→RC3、RC2→RC3、破坏后备份恢复、1 MiB 预算注入与恢复 4/4 PASS（schema v3 自动迁移，收藏保留，超预算 blocked/507，恢复后 5603 条与收藏保留） |
+| 真实轮转复核 live | rotate：success，checked 6、invalidated 3、deferred 0（2 收藏含 1 个 404 保留并标记失效、2 个非收藏 404 删除、2 真实非收藏刷新）；defer：partial，checked 1、deferred 2、`next_retry_at`≈+1800 s；真实 403 限流等待 10 s/20 s 重试成功；失败尝试保留 |
+| Docker 容器内真实 GitHub 同步（Ubuntu 22.04 guest） | success 80/80，queries_failed 0，requests 87，seen/upserted 7300，new 2，start 13:24:06Z → end 13:35:05Z；15 轮探针全部 200（搜索 109.9–164.0 ms）；退出/重登与同步中收藏均成功；维护 ok、fts_stale 0、备份生成；容器 healthy |
+| 审阅包脱敏 | 嵌套 JSON 路径泄漏修复并通过独立扫描回归 |
+| 待验证（不按通过计） | 公网 ACME；正常网络（不挂环境网关 CA）Docker 真同步；Windows 真实桌面物理点击/托盘点击；商业代码签名；RC3 未重复 RC2 的 systemd+nginx/Caddy 反代端到端套件（沿用 RC2 证据 + RC3 Docker 容器验证） |
+| BLOCKED / 未做 | GA 宣布、公开发布、上传源码托管平台（等待用户验收与授权） |
+
 ## [1.0.0-rc2] — 2026-12-25
 
 RC2 定向修订候选版，对应《OpenAtlas 1.0.0-rc1 独立验收报告》OA-01～OA-08。**仍为 Release Candidate，不是 GA，未公开发布**。原始 RC1 四包保持只读归档未改动。

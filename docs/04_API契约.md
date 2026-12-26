@@ -1,6 +1,6 @@
 # OpenAtlas HTTP API 契约
 
-版本：v1（1.0.0-rc2）  
+版本：v1（1.0.0-rc3）  
 所有响应均为 `application/json; charset=utf-8`（静态资源除外）。错误体统一：
 
 ```json
@@ -22,7 +22,7 @@
 `GET /api/health` → `200`
 
 ```json
-{"status":"ok","service":"openatlas","version":"1.0.0-rc2","time":"2026-12-25T15:00:00Z"}
+{"status":"ok","service":"openatlas","version":"1.0.0-rc3","time":"2026-12-25T15:00:00Z"}
 ```
 
 不返回数据库、路径、认证等敏感信息。
@@ -73,7 +73,7 @@
 `GET /api/auth/session`（需要认证）
 
 ```json
-{"authenticated":true,"user":"local","role":"owner","mode":"local","csrf_token":"<hex>","version":"1.0.0-rc2","expires_at":"..."}
+{"authenticated":true,"user":"local","role":"owner","mode":"local","csrf_token":"<hex>","version":"1.0.0-rc3","expires_at":"..."}
 ```
 
 未认证返回 `401`。前端启动时调用此接口判断显示主界面还是登录页。
@@ -163,7 +163,7 @@
 
 ```json
 {
-  "version":"1.0.0-rc2",
+  "version":"1.0.0-rc3",
   "mode":"local",
   "total_repos": 5603,
   "favorite_count": 5,

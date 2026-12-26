@@ -912,7 +912,7 @@ onBeforeUnmount(() => {
 
         <footer class="footer">
           <div class="footer-main">
-            <span class="footer-brand">OpenAtlas <span class="footer-ver">v{{ meta?.version || session?.version || '1.0.0-rc2' }}</span></span>
+            <span class="footer-brand">OpenAtlas <span class="footer-ver">v{{ meta?.version || session?.version || '1.0.0-rc3' }}</span></span>
             <span>免费开源 · 数据来自 GitHub 公共 API · 不托管、不执行、不测试任何第三方项目</span>
           </div>
           <div v-if="meta" class="footer-meta">

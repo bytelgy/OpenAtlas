@@ -105,7 +105,7 @@ func New(cfg Config, store *database.Store) (*Server, error) {
 		return nil, fmt.Errorf("unknown mode %q", cfg.Mode)
 	}
 	if cfg.Version == "" {
-		cfg.Version = "1.0.0-rc2"
+		cfg.Version = "1.0.0-rc3"
 	}
 	if cfg.SessionTTL <= 0 {
 		cfg.SessionTTL = 24 * time.Hour
@@ -994,20 +994,6 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"user": sess.User, "role": sess.Role, "mode": ModeServer,
 		"csrf_token": sess.CSRF, "expires_at": sess.ExpiresAt.UTC().Format(time.RFC3339),
 	})
-}
-
-func (s *Server) prepareSession(w http.ResponseWriter, r *http.Request) (*Session, bool) {
-	cookie, err := r.Cookie(CookieName)
-	if err != nil || cookie.Value == "" {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "需要登录")
-		return nil, false
-	}
-	sess, ok := s.sessions.Get(cookie.Value)
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "会话已失效，请重新登录")
-		return nil, false
-	}
-	return sess, true
 }
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request, sess *Session) {

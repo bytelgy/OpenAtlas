@@ -243,7 +243,7 @@ func (s *Store) TrimToMaxReposProtected(max, desiredKeep int) (int64, error) {
 	if max < 1 {
 		return 0, nil
 	}
-	total, favs, err := s.CountRepos()
+	total, _, err := s.CountRepos()
 	if err != nil {
 		return 0, err
 	}
@@ -256,6 +256,7 @@ func (s *Store) TrimToMaxReposProtected(max, desiredKeep int) (int64, error) {
 	if err != nil {
 		return removed, err
 	}
+	var favs int64
 	total, favs, err = s.CountRepos()
 	if err != nil {
 		return removed, err
@@ -335,9 +336,22 @@ func (s *Store) Vacuum() error {
 	return err
 }
 
-// Optimize runs PRAGMA optimize and a passive WAL checkpoint.
+// Analyze refreshes sqlite_stat1 for repos so the query planner picks the
+// partial covering indexes added in schema v3 (the planner will otherwise fall
+// back to the generic archived/is_fork indexes and sort the whole visible catalog).
+func (s *Store) Analyze() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.db.Exec(`ANALYZE repos`)
+	return err
+}
+
+// Optimize refreshes planner statistics, runs PRAGMA optimize and a passive WAL checkpoint.
 func (s *Store) Optimize() error {
 	if _, err := s.db.Exec(`PRAGMA optimize`); err != nil {
+		return err
+	}
+	if err := s.Analyze(); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)

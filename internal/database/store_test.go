@@ -58,6 +58,12 @@ func TestOpenMigrateAndIntegrity(t *testing.T) {
 	if version != CurrentSchemaVersion {
 		t.Fatalf("schema version = %d, want %d", version, CurrentSchemaVersion)
 	}
+	var idxCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN (
+		'idx_repos_default_stars','idx_repos_default_category_stars','idx_repos_default_fav_stars',
+		'idx_repos_default_pushed','idx_repos_default_search_rank')`).Scan(&idxCount); err != nil || idxCount != 5 {
+		t.Fatalf("schema v3 partial indexes = %d err=%v, want 5", idxCount, err)
+	}
 	ic, err := s.IntegrityCheck()
 	if err != nil || ic != "ok" {
 		t.Fatalf("integrity = %q err=%v", ic, err)
@@ -102,6 +108,19 @@ func TestUpsertValidationAndFTS(t *testing.T) {
 	}
 	if len(res.Items) != 1 || res.Items[0].ID != 1 {
 		t.Fatalf("short Chinese LIKE query got %d items, want repo 1", len(res.Items))
+	}
+	// The fast short-query path must report the exact total and handle out-of-range pages.
+	res, err = s.ListRepos(model.ListQuery{Q: "视觉", Page: 1, PageSize: 24, Archived: "exclude", Sort: "relevance"})
+	if err != nil || res.Total != 1 || res.TotalPages != 1 {
+		t.Fatalf("short Chinese total: total=%d pages=%d err=%v, want 1/1", res.Total, res.TotalPages, err)
+	}
+	res, err = s.ListRepos(model.ListQuery{Q: "视觉", Page: 2, PageSize: 1, Archived: "exclude", Sort: "relevance"})
+	if err != nil || res.Total != 1 || len(res.Items) != 0 {
+		t.Fatalf("short Chinese out-of-range page: total=%d items=%d err=%v", res.Total, len(res.Items), err)
+	}
+	res, err = s.ListRepos(model.ListQuery{Q: "绝不存在词", Page: 1, PageSize: 1, Archived: "exclude", Sort: "relevance"})
+	if err != nil || res.Total != 0 || len(res.Items) != 0 {
+		t.Fatalf("short Chinese zero-match query: total=%d items=%d err=%v", res.Total, len(res.Items), err)
 	}
 	// Category synonym search: Chinese "机器人" finds robotics records via indexed labels,
 	// and "数据库" matches both description and the data-category synonym labels.

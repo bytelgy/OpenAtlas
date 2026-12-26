@@ -19,7 +19,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: openatlas:1.0.0-rc2
+    image: openatlas:1.0.0-rc3
     restart: unless-stopped
     environment:
       OPENATLAS_DATA_DIR: /data

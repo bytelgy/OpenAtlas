@@ -1,4 +1,4 @@
-# OpenAtlas 服务器部署指南（RC2）
+# OpenAtlas 服务器部署指南（RC3）
 
 本目录提供 Linux 服务器部署文件。**Source 包**包含源码构建用 `deploy/Dockerfile`（多阶段 Go 构建）；**Server 包**自包含，根目录含预编译 `openatlas`，`deploy/Dockerfile` 是运行时 Dockerfile 的副本（`Dockerfile.runtime` 原样保留）。
 
@@ -12,7 +12,7 @@
 | `setup.sh` | 裸机 Linux 引导脚本：系统用户、数据目录、`auth.json`、systemd 单元（启用可信代理边界与 Cookie Secure） |
 | `openatlas.service` | systemd 单元示例（与 setup.sh 生成的单元一致，含 `TRUST_PROXY=1`、`TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`） |
 
-> 目标环境：Docker Engine 24+、Docker Compose v2；域名解析到服务器（公网自动 HTTPS）或仅本机评估用 `localhost`（Caddy 内部自签证书）。需放行 80/443 与 443/udp；服务器需能访问 `api.github.com:443` 与基础镜像源（或配置镜像加速）。**RC2 实测环境**：Ubuntu 22.04 cloud image（QEMU TCG 虚拟化 guest，真实 systemd PID1），Docker 29.1.3 / Compose 2.40.3、nginx 1.18、Caddy 2；因测试网络 HTTPS 被网关 MITM，guest 信任了网关 CA、Docker 构建阶段使用注入该测试 CA 的本地 Go 镜像，产品 Dockerfile 本身不依赖任何私有源或测试 CA。
+> 目标环境：Docker Engine 24+、Docker Compose v2；域名解析到服务器（公网自动 HTTPS）或仅本机评估用 `localhost`（Caddy 内部自签证书）。需放行 80/443 与 443/udp；服务器需能访问 `api.github.com:443` 与基础镜像源（或配置镜像加速）。**RC2 实测环境**：Ubuntu 22.04 cloud image（QEMU TCG 虚拟化 guest，真实 systemd PID1），Docker 29.1.3 / Compose 2.40.3、nginx 1.18、Caddy 2；因测试网络 HTTPS 被网关 MITM，guest 信任了网关 CA、Docker 构建阶段使用注入该测试 CA 的本地 Go 镜像，产品 Dockerfile 本身不依赖任何私有源或测试 CA。**RC3 实测环境**：Ubuntu 22.04.5 LTS（QEMU guest，2 vCPU / 2 GiB）、Docker 29.10.2（overlayfs / cgroup v2 / systemd）；`openatlas:1.0.0-rc3` 运行时镜像在容器内完成真实匿名 GitHub 80/80 同步（详见第三节与 Review 包 `evidence/linux/`）。
 
 ## 一、Docker Compose 部署（推荐）
 
@@ -39,7 +39,7 @@ cp deploy/.env.example deploy/.env
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env build
 ```
 
-- **Server 包**：使用交付的 Linux amd64 二进制；仅需本地可用的 `alpine:3.21` 基础镜像（或网络可拉取）；无 apk 网络步骤、无 Go/Node 源码需求；镜像 `openatlas:1.0.0-rc2`。
+- **Server 包**：使用交付的 Linux amd64 二进制；仅需本地可用的 `alpine:3.21` 基础镜像（或网络可拉取）；无 apk 网络步骤、无 Go/Node 源码需求；镜像 `openatlas:1.0.0-rc3`。
 - **Source 包**：多阶段构建，`golang:1.26-alpine` 构建阶段会执行 `go mod download`，需网络/代理访问 Go 模块源；`web/dist` 已内嵌于仓库，无需 Node.js。
 
 ### 3. 初始化管理员口令（生成 `/data/auth.json`）
@@ -121,14 +121,14 @@ docker cp ./openatlas-backups/<backup>.db "$CID":/data/openatlas.db
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env start openatlas
 ```
 
-恢复前先保留当前 `/data/openatlas.db` 副本；`auth.json` 独立于数据库，恢复数据库不会重置口令。RC2 已在 Linux 裸机实测恢复（收藏保留、计数一致、`integrity=ok`）。
+恢复前先保留当前 `/data/openatlas.db` 副本；`auth.json` 独立于数据库，恢复数据库不会重置口令。RC3 已在 Windows 本地模式完成破坏数据库检测（`maint --integrity` 报 `file is not a database (26)` rc=1）→ 备份覆盖 → 离线完整性 ok → 启动版本 `1.0.0-rc3`、收藏/计数保留、维护 ok；RC2 曾在 Linux 裸机完成恢复验证（收藏保留、计数一致、`integrity=ok`），Docker 卷恢复步骤相同（恢复时停 app 容器）。
 
 ### 7. 卸载
 
 ```bash
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env down    # 保留数据卷
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env down -v # 同时删除数据卷（不可恢复）
-docker rmi openatlas:1.0.0-rc2 caddy:2-alpine                            # 可选
+docker rmi openatlas:1.0.0-rc3 caddy:2-alpine                            # 可选
 ```
 
 ## 二、裸机 Linux 部署（二进制 + systemd + Nginx/Caddy TLS）
@@ -177,7 +177,7 @@ docker rmi openatlas:1.0.0-rc2 caddy:2-alpine                            # 可�
 5. 访问 `https://atlas.example.com` 登录；验证仅监听回环：`ss -ltnp | grep 8080` 应只显示 `127.0.0.1:8080`。
 6. 日志：`journalctl -u openatlas -f` 与 `/var/lib/openatlas/logs/openatlas.log*`（5 MB × 3）。journald 与 Nginx/Caddy 访问日志不在应用 1 GiB 预算内，请按主机容量配置轮转（如 `SystemMaxUse`、logrotate）。
 7. 可选环境变量文件：`/etc/openatlas/openatlas.env`（root 所有，0600），如 `GITHUB_TOKEN=...`、`OPENATLAS_REFRESH_HOURS=12`；在单元中取消 `EnvironmentFile` 注释。
-8. 升级/回滚：停服务 → 替换二进制/恢复旧二进制 → 启动；schema 迁移自动完成，RC1→RC2 升级已验证收藏保留。卸载：`systemctl disable --now openatlas && rm /etc/systemd/system/openatlas.service && systemctl daemon-reload && rm -rf /opt/openatlas /var/lib/openatlas /etc/openatlas`（不可恢复）。
+8. 升级/回滚：停服务 → 替换二进制/恢复旧二进制 → 启动；schema 迁移自动完成（RC3 自动迁移至 schema v3 并建索引/ANALYZE），RC2→RC3 与 RC1→RC3 升级均已在 Windows 本地模式验证收藏保留与计数保留。卸载：`systemctl disable --now openatlas && rm /etc/systemd/system/openatlas.service && systemctl daemon-reload && rm -rf /opt/openatlas /var/lib/openatlas /etc/openatlas`（不可恢复）。
 
 ## 三、安全与验证状态
 
@@ -185,8 +185,14 @@ docker rmi openatlas:1.0.0-rc2 caddy:2-alpine                            # 可�
 - `OPENATLAS_TRUST_PROXY=1` 必须配合可信反代边界：`setup.sh` 仅信任 loopback；Compose 应用端口不发布，仅在私有 compose 网络；自定义反代请设置 `OPENATLAS_TRUSTED_PROXY_CIDRS`。
 - 镜像/进程非 root、`cap_drop: ALL`、`no-new-privileges`、内存 1 GB、pids 128；应用数据目录单实例锁防止 server 与 maint 并发写；本地/服务器均限制 Host、Origin、CSRF、登录频率与 Argon2 并发。
 - 备份包含收藏/项目数据，不含 `auth.json`；测试证据与包内不含真实密码/Cookie/CSRF/Token。
-- **RC2 实测（Ubuntu 22.04 QEMU TCG guest，systemd PID1）**：
-  - 裸机 `setup.sh` + systemd + nginx 自签 TLS：仅 `127.0.0.1:8080` 监听、`systemd active`、登录 200（Cookie HttpOnly+Secure+SameSite=Strict）、收藏读写 200、退出 204、错误 Host 403、`/api/app/shutdown` 403、重启后收藏保留、数据目录 0700/文件 0600、内存与进程属性符合单元；证据在 Review 包 `evidence/linux/`。
-  - Docker Compose（Server 包自包含构建）+ Caddy 内部 CA TLS（localhost）：镜像 `openatlas:1.0.0-rc2` 构建成功、容器 healthy、非 root uid 10001、`cap_drop ALL`、不发布 8080、数据卷重启与 `down/up` 重建后收藏保留、登录/写入/退出/健康检查通过、Host 拒绝 403；证据见 Review 包。
-  - Source 包 `deploy/Dockerfile` 多阶段源码构建：见 Review 包 `evidence/linux/source_build_*.txt`（测试环境 HTTPS 被拦截，构建阶段使用了注入测试网关 CA 的本地 `golang:1.26-alpine` 基础镜像；产品 Dockerfile 保持标准公共基础镜像）。
-- **待验证**：公网真实域名 ACME/Let's Encrypt 自动证书签发（无公网域名）；Docker 容器内经真实外网 GitHub 同步（QEMU 环境容器 CA 不信任测试网关 TLS，裸机已通过）；真实物理 Linux 性能；商业代码签名。详见 Review 包与 `docs/14_已知问题与后续优化清单.md`。
+- **RC3 实测（Ubuntu 22.04.5 LTS QEMU guest，Docker 29.10.2 / overlayfs / cgroup v2）**：
+  - 镜像 `openatlas:1.0.0-rc3`（ID `f38c63953d23…`，`Config.User=openatlas:openatlas`，`CapDrop=ALL`，`no-new-privileges`，内存 1 GiB，pids 128，json-file 日志 10 MB × 3，仅绑定 guest `127.0.0.1:18080→8080`）运行容器 `openatlas-rc3-sync`。
+  - 容器内真实匿名 GitHub 同步：`POST /api/sync` 202 → `status=success`、80/80 查询、`queries_failed=0`、requests 87、seen/upserted 7300、new 2、2026-12-26T13:24:06Z → 13:35:05Z（约 659 s）；自动维护 `status=ok`、`blocked=false`、`repos_remaining=5605`、`favorites=1`、`fts_stale=0`、生成备份 `/data/backups/openatlas-20261226-133458.769.db`，数据目录总占用 57.55 MB→62.09 MB（预算 1 GiB，DB 软上限 700 MiB），容器健康检查 healthy。
+  - 同步期间可用性：15 轮每 4 s 探针（覆盖同步 `queries_done` 0→5 阶段）搜索/分类浏览/默认浏览/详情/收藏列表全部 HTTP 200；搜索延迟 109.9–164.0 ms，默认浏览最大 47.5 ms，详情最大 44.6 ms；第 3 轮退出（204，会话/接口 401）并重登成功（200）；第 5 轮同步中收藏写入 200（37.3 ms）且 meta/收藏列表一致；同步中搜索 total、分类/默认浏览 total 随新入库数据实时变化（如默认 5315→5316）。
+  - TLS 校验：未关闭证书验证（Go 默认校验 + 基础镜像 CA）。QEMU 测试网络经环境出网网关 TLS 拦截，容器以只读文件挂载环境网关 CA bundle 到系统信任路径后通过；不挂载该 CA 时容器内 `wget` 访问 GitHub 报 `certificate verify failed`（证明未跳过校验）；guest 自身 `curl` `ssl_verify_result=0`。产品 Dockerfile/Compose 不包含任何测试 CA 或私有源配置。证据见 Review 包 `evidence/linux/`。
+  - **待验证**：公网真实域名 ACME/Let's Encrypt 自动签发（无公网域名）；正常网络主机（不注入环境网关 CA）上的 Docker 容器真实同步（预期直接使用公共 CA 即可，需在真实服务器复验）；真实物理 Linux 性能。
+- **RC2 历史实测（Ubuntu 22.04 QEMU guest，systemd PID1，沿用为历史证据，RC3 未重复完整反代套件）**：
+  - 裸机 `setup.sh` + systemd + nginx 自签 TLS：仅 `127.0.0.1:8080` 监听、systemd active、登录/收藏/退出/错误 Host 403、重启收藏保留、数据目录权限符合；证据在 RC2 Review 包。
+  - Docker Compose（Server 包自包含构建）+ Caddy 内部 CA TLS（localhost）：镜像 `openatlas:1.0.0-rc2` 构建、healthy、非 root、cap_drop ALL、数据卷持久；RC3 已重建 `openatlas:1.0.0-rc3` 镜像并完成真实同步，未再重复 Caddy 反代套件。
+  - Source 包多阶段构建：在 guest 使用注入测试网关 CA 的本地 `golang:1.26-alpine` 基础镜像完成（产品 Dockerfile 保持标准公共基础镜像）；证据在 RC2 Review 包。
+- **其它未验证项**：商业代码签名（未购买证书）；公开发布/GA（未授权）。详见 Review 包与 `docs/14_已知问题与后续优化清单.md`。

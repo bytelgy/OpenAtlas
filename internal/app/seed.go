@@ -101,5 +101,8 @@ func BootstrapSeed(store *database.Store) (int, error) {
 	if inserted > 0 && sf.GeneratedAt != "" {
 		_ = store.SetSeedGeneratedAt(sf.GeneratedAt)
 	}
+	// Refresh planner statistics after the one-time bulk insert so the partial
+	// covering indexes are used from the very first request.
+	_ = store.Analyze()
 	return inserted, nil
 }

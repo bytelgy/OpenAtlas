@@ -346,8 +346,8 @@ func TestMigrationV1ToV2ReclassifiesAndBacksUp(t *testing.T) {
 	defer s.Close()
 	var version int
 	_ = s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version)
-	if version != 2 {
-		t.Fatalf("schema version=%d, want 2", version)
+	if version != CurrentSchemaVersion {
+		t.Fatalf("schema version=%d, want %d", version, CurrentSchemaVersion)
 	}
 	repo, err := s.GetRepo(77)
 	if err != nil {

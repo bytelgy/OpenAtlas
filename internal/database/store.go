@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	CurrentSchemaVersion = 2
+	CurrentSchemaVersion = 3
 	DefaultMaxRepos       = 25000
 	DefaultSyncKeep       = 50
 	DefaultBackupKeep     = 3
@@ -146,6 +146,21 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `
 
+// schemaV3Indexes adds partial covering indexes for the hot catalog list paths:
+// default star-sorted browse, category browse, favorites, updated-time filters and
+// short-keyword relevance search all restrict to archived=0 AND is_fork=0.
+// Without these, SQLite walks the generic is_fork/archived index, re-reads the wide
+// repos rows and sorts the whole visible catalog (including deep-page offsets).
+// They are built in one transaction and followed by ANALYZE repos so sqlite_stat1
+// lets the planner actually pick them on upgraded databases.
+var schemaV3Indexes = []string{
+	`CREATE INDEX IF NOT EXISTS idx_repos_default_stars ON repos(stars DESC, id ASC) WHERE archived=0 AND is_fork=0`,
+	`CREATE INDEX IF NOT EXISTS idx_repos_default_category_stars ON repos(category, stars DESC, id ASC) WHERE archived=0 AND is_fork=0`,
+	`CREATE INDEX IF NOT EXISTS idx_repos_default_fav_stars ON repos(is_favorite, stars DESC, id ASC) WHERE archived=0 AND is_fork=0`,
+	`CREATE INDEX IF NOT EXISTS idx_repos_default_pushed ON repos(COALESCE(NULLIF(github_pushed_at,''), github_updated_at) DESC, stars DESC, id ASC) WHERE archived=0 AND is_fork=0`,
+	`CREATE INDEX IF NOT EXISTS idx_repos_default_search_rank ON repos(search_text, full_name, topics_json, stars, id) WHERE archived=0 AND is_fork=0`,
+}
+
 // Open opens (creating if needed) the SQLite store and applies migrations.
 // backupDir, when non-empty, receives a pre-migration backup for existing databases.
 func Open(path, backupDir string) (*Store, error) {
@@ -237,8 +252,37 @@ func (s *Store) migrate(existed bool, backupDir string) error {
 		if _, err := s.db.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?)`, nowRFC3339()); err != nil {
 			return err
 		}
+		version = 2
+	}
+	if version < 3 {
+		if err := s.applySchemaV3(); err != nil {
+			return fmt.Errorf("apply schema v3: %w", err)
+		}
+		if _, err := s.db.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES (3, ?)`, nowRFC3339()); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// applySchemaV3 builds the partial covering indexes atomically and refreshes
+// planner statistics for repos in the same transaction (much faster than one
+// autocommit per DDL statement during an in-place upgrade).
+func (s *Store) applySchemaV3() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, stmt := range schemaV3Indexes {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`ANALYZE repos`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // reclassifyAndEnrichV2 recalculates category/resource_type/search_text with the
@@ -774,7 +818,102 @@ func (s *Store) ListRepos(q model.ListQuery) (model.RepoList, error) {
 	baseArgs = append(baseArgs, selectArgs...)
 	baseArgs = append(baseArgs, whereArgs...)
 
+	// Short-keyword relevance search (any word < 3 runes) cannot use FTS5 trigram.
+	// With no other filters on the default archived=0/fork=0 view, scan the
+	// covering rank index once to get the ordered IDs and the total via
+	// COUNT(*) OVER(), then fetch only the page's rows by primary key. Only an
+	// out-of-range page falls back to the separate COUNT query. Selecting the
+	// wide repo columns inside the window query would make SQLite materialize
+	// every matching row, so keep the window query ID-only.
+	fastShortRank := !fts && len(words) > 0 && effectiveSort == "relevance" &&
+		q.Category == "" && q.ResourceType == "" && q.Language == "" &&
+		strings.TrimSpace(q.License) == "" && q.MinStars <= 0 && q.UpdatedDays <= 0 && !q.Favorite &&
+		q.Archived != "only" && q.Archived != "include" &&
+		q.Fork != "only" && q.Fork != "include"
 	var total int64
+	if fastShortRank {
+		offset := (q.Page - 1) * q.PageSize
+		args := append([]any{}, whereArgs...)
+		args = append(args, orderArgs...)
+		args = append(args, q.PageSize, offset)
+		idSQL := `SELECT r.id, COUNT(*) OVER() AS __total FROM repos r INDEXED BY idx_repos_default_search_rank` + whereSQL + orderSQL + ` LIMIT ? OFFSET ?`
+		rows, err := s.db.Query(idSQL, args...)
+		if err != nil {
+			return res, fmt.Errorf("list repos (short rank ids): %w", err)
+		}
+		ids := make([]int64, 0, q.PageSize)
+		var rowTotal int64
+		for rows.Next() {
+			var id, rt int64
+			if err := rows.Scan(&id, &rt); err != nil {
+				rows.Close()
+				return res, err
+			}
+			if rowTotal == 0 {
+				rowTotal = rt
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return res, err
+		}
+		rows.Close()
+		if len(ids) > 0 {
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+			fetchArgs := make([]any, len(ids))
+			for i, id := range ids {
+				fetchArgs[i] = id
+			}
+			frows, err := s.db.Query(`SELECT `+repoColumns+` FROM repos r WHERE r.id IN (`+placeholders+`)`, fetchArgs...)
+			if err != nil {
+				return res, fmt.Errorf("list repos (short rank fetch): %w", err)
+			}
+			byID := make(map[int64]model.Repo, len(ids))
+			for frows.Next() {
+				r, err := scanRepo(frows)
+				if err != nil {
+					frows.Close()
+					return res, err
+				}
+				byID[r.ID] = r
+			}
+			if err := frows.Err(); err != nil {
+				frows.Close()
+				return res, err
+			}
+			frows.Close()
+			for _, id := range ids {
+				if r, ok := byID[id]; ok {
+					res.Items = append(res.Items, r)
+				}
+			}
+			totalPages := (rowTotal + int64(q.PageSize) - 1) / int64(q.PageSize)
+			res.Total = rowTotal
+			res.Page = q.Page
+			res.PageSize = q.PageSize
+			res.TotalPages = totalPages
+			res.Query = q
+			return res, nil
+		}
+		// Empty window page: either zero matches or OFFSET past the end; get the
+		// exact total with one count so pagination metadata stays identical.
+		countSQL := `SELECT COUNT(*) FROM repos r` + whereSQL
+		if err := s.db.QueryRow(countSQL, whereArgs...).Scan(&total); err != nil {
+			return res, fmt.Errorf("count repos: %w", err)
+		}
+		totalPages := int64(0)
+		if total > 0 {
+			totalPages = (total + int64(q.PageSize) - 1) / int64(q.PageSize)
+		}
+		res.Total = total
+		res.Page = q.Page
+		res.PageSize = q.PageSize
+		res.TotalPages = totalPages
+		res.Query = q
+		return res, nil
+	}
+
 	countSQL := `SELECT COUNT(*) FROM repos r` + join + whereSQL
 	if err := s.db.QueryRow(countSQL, baseArgs...).Scan(&total); err != nil {
 		return res, fmt.Errorf("count repos: %w", err)
