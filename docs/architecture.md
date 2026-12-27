@@ -1,7 +1,6 @@
 # OpenAtlas 架构设计
 
-版本：1.0.0  
-日期：2026-12-24
+版本：1.0.0
 
 ## 1. 总体架构
 
@@ -27,20 +26,23 @@
 
 ```
 openatlas/
-├── cmd/openatlas/main.go          # 命令入口：local / serve / passwd / backup / version
+├── cmd/openatlas/                 # 命令行入口：local / serve / passwd / maint / version
 ├── internal/
-│   ├── app/                       # 配置、应用装配、生命周期、调度器
-│   ├── database/                  # SQLite 打开、迁移、仓库查询、FTS、清理、备份
-│   ├── github/                    # Search API 客户端、查询集、清洗、规则分类、采集器
-│   ├── model/                     # 领域结构体
-│   ├── server/                    # 路由、处理器、认证、CSRF、中间件、静态资源
-│   ├── tray/                      # Windows 托盘/单实例/独占监听；其他平台 stub
-│   └── logging/                   # 轮转日志 writer
-├── web/                           # Vue 3 + TS + Vite 源码与 dist（go:embed）
-├── deploy/                        # Dockerfile、docker-compose.yml、Caddyfile、部署脚本
-├── docs/                          # 规格、架构、API、ADR、安全、测试、部署文档
-├── scripts/                       # 构建/测试/种子抓取/打包脚本
-└── tests/                         # E2E 与性能/安全测试脚本
+│   ├── app/                       # 配置、应用装配、生命周期、种子导入与调度器
+│   ├── classifier/                # 分类与资源类型规则
+│   ├── collector/                 # GitHub 同步、限速重试、轮转复核与维护任务
+│   ├── database/                  # SQLite 迁移、查询、FTS、清理、备份与预算
+│   ├── fileperm/                  # 文件权限与 Windows ACL
+│   ├── github/                    # Search API 客户端与领域查询
+│   ├── logging/                   # 轮转日志
+│   ├── model/                     # 数据模型与 URL 校验
+│   ├── server/                    # 路由、认证、CSRF、中间件与静态资源
+│   └── tray/                      # Windows 托盘（其他平台为 stub）
+├── web/                           # Vue 3 + TypeScript + Vite 前端
+├── deploy/                        # Docker、Caddy、systemd 与部署脚本
+├── docs/                          # 使用、架构、API 与安全文档
+├── scripts/                       # 种子生成与性能测试数据工具
+└── tests/                         # E2E、安全与性能测试脚本
 ```
 
 ## 3. 进程与生命周期
@@ -175,14 +177,3 @@ Internet ──HTTPS 443──▶ Caddy (TLS/自动证书/安全头) ──HTTP 
 ```
 
 Compose 仅暴露 Caddy 的 80/443；openatlas 服务无 `ports` 映射到宿主；容器以非 root 用户运行；`/data` 权限仅该用户；健康检查走 `/api/health`。
-
-## 10. 架构如何回应 M1 审计问题
-
-| M1 问题 | 本架构的处理 |
-|---|---|
-| POC-01 配置损坏/基准不公 | 无历史配置继承；Go 标准库单二进制；M5 用真实产品做同环境测量 |
-| POC-02 FTS 陈旧/中文短词 | 触发器 + 一致性复检/rebuild；trigram + 短词 LIKE 路由；自动化测试 |
-| POC-03 计时错位/全量 DOM | 服务器端分页，Vue 生产构建；E2E 用输入到下一帧及 API 计时 |
-| POC-04 误报 READY/双绑定/孤儿/退出码 | 单进程、独占端口、随机 token、无子后端、明确退出路径与测试 |
-| HTML 原型 XSS/限流缺失 | 文本插值、URL 白名单、CSP、后端节流与退避 |
-| 服务器未验证 | 同一二进制 + Compose/Caddy，目标环境实测或明确标待验证 |

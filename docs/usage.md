@@ -1,6 +1,6 @@
-# OpenAtlas 安装、使用、维护与卸载说明
+# OpenAtlas 使用与维护指南
 
-适用版本：`1.0.0`（正式版 GA）。本文面向用户与运维人员；开发构建见仓库 `README.md`，1.0.0 发布说明、回归证据、已知问题与待验证项见 `OpenAtlas_1.0.0_Review.zip` 及 `docs/10`–`docs/15`。
+适用版本：`1.0.0`。本文面向用户与运维人员；开发构建说明见仓库 [README.md](../README.md)。
 
 ## 1. 产品概述
 
@@ -62,15 +62,15 @@ OpenAtlas.exe [local] [--data-dir DIR] [--port -1] [--no-browser] [--no-tray]
               [--no-scheduler] [--refresh-hours N] [--web-dir DIR]
 ```
 
-- `--port -1` 使用系统临时回环端口（测试用）；`--no-browser`/`--no-tray` 用于无桌面环境；`--no-scheduler` 关闭自动定时同步。
+- `--port -1` 使用系统临时回环端口（调试用）；`--no-browser`/`--no-tray` 用于无桌面环境；`--no-scheduler` 关闭自动定时同步。
 - 环境变量：`OPENATLAS_DATA_DIR` 可覆盖数据目录；`OPENATLAS_REFRESH_HOURS`、`OPENATLAS_TOTAL_BUDGET_MB`、`OPENATLAS_DB_SOFT_LIMIT_MB`、`GITHUB_TOKEN`/`GH_TOKEN` 同服务器模式。
 
 ## 4. Linux 服务器模式
 
-完整步骤（Docker Compose 与裸机 systemd）见 `deploy/README.md`。要点：
+完整步骤（Docker Compose 与裸机 systemd）见 [deploy/README.md](../deploy/README.md)。要点：
 
 1. 服务器模式必须先有 `auth.json`（`openatlas passwd --data-dir <DIR>` 生成；支持交互输入或 `OPENATLAS_PASSWORD` 环境变量非交互批量初始化）。否则启动报错。
-2. **Docker Compose + Caddy（推荐）**：Server ZIP 自包含，根目录含预编译 `openatlas`，`deploy/Dockerfile` 为 `Dockerfile.runtime` 的副本（Alpine 运行时镜像，COPY 已构建二进制，无需源码/Go/Node、无需构建时联网 apk）。应用容器只暴露内部网络 `openatlas:8080`，不映射宿主端口；仅 Caddy 发布 80/443。
+2. **Docker Compose + Caddy（推荐）**：Server 发布包自包含，根目录含预编译 `openatlas`，`deploy/Dockerfile` 为 `Dockerfile.runtime` 的副本（Alpine 运行时镜像，COPY 已构建二进制，无需源码/Go/Node、无需构建时联网 apk）。应用容器只暴露内部网络 `openatlas:8080`，不映射宿主端口；仅 Caddy 发布 80/443。
 3. **裸机**：`setup.sh` 安装 systemd 服务，默认 `--listen 127.0.0.1:8080`（默认开启定时同步）、`OPENATLAS_TRUST_PROXY=1`、`OPENATLAS_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`、`OPENATLAS_COOKIE_SECURE=true`、`OPENATLAS_ALLOWED_HOSTS=<域名>`。前置 Nginx/Caddy 终止 TLS 并传递 `Host`/`X-Forwarded-Proto`；不要将 8080 直接暴露公网。
 4. 首次访问 `https://<域名>` → 登录页 → 用户名 `admin` + 口令（至少 12 字符）。
 5. 登录保护：连续失败 5 次/5 分钟（同 IP）锁定 5 分钟（429 + `Retry-After`）；同时存在全局 Argon2 并发门限（超出并发返回 429/503 并 `Retry-After`）与内存会话/限速表上限，避免并行登录耗尽 CPU/内存。
@@ -157,14 +157,14 @@ openatlas maint --data-dir <DIR> [--prune-sync] [--trim] [--max-repos 25000]
 1. 停止 OpenAtlas（托盘/`systemctl stop`/`docker compose stop openatlas`）。
 2. 将当前 `openatlas.db` 改名留底；把有效备份复制为 `openatlas.db`，删除旧 `openatlas.db-wal`/`openatlas.db-shm`。
 3. 启动并核对收藏、版本与离线 `maint --integrity`；口令仍由原 `auth.json` 管理。
-4. RC3 已在 Windows 本地模式完成恢复闭环验证：破坏 live 数据库后 `maint --integrity` 报 `file is not a database (26)` 且退出码 1；将有效备份复制为 `openatlas.db` 并删除旧 `-wal`/`-shm` 后离线完整性 ok；重启版本 `1.0.0-rc3`，收藏/计数保留、维护 ok、正常退出。RC2 曾在 Linux 裸机完成备份→恢复验证（恢复后收藏/计数保留、`integrity=ok`）；Docker 卷恢复步骤同上（恢复时停 app 容器）。
+4. 恢复后启动 OpenAtlas，核对收藏与数据计数，并可执行离线 `maint --integrity` 校验数据库完整性；Docker 部署时同样需先停止应用容器再替换数据库文件。
 
 ### 7.3 升级与回滚
 
-- Windows：退出旧版 → 新 `OpenAtlas.exe` 覆盖 → 启动；schema 迁移自动执行（RC3 自动迁移到 schema v3 并建 5 个部分覆盖索引 + `ANALYZE repos`），保留原收藏与数据。RC3 已实测 RC2→RC3（版本显示 `1.0.0-rc3`、schema v3、5,603 条保留、收藏保留、维护 ok、生成备份、退出 0）与 RC1→RC3（3,214 条不重复导入、收藏保留、版本 `1.0.0-rc3`、维护 ok、退出 0）。
-- Docker Compose（Server 包）：替换 Server 包文件 → `docker compose ... build` → `up -d`，命名卷 `openatlas_data` 保留；沿用旧种子数据库（按设置刷新同步）。RC3 镜像 `openatlas:1.0.0-rc3` 已在 Ubuntu 22.04 guest 的 Docker 中运行并完成容器内真实同步、同步期间可用性与自动维护验证；升级自 RC2 数据卷沿用旧库，schema 迁移自动执行（建议升级前备份）。
+- Windows：退出旧版 → 用新版 `OpenAtlas.exe` 覆盖 → 启动。数据库 schema 与索引在启动时自动迁移，保留原收藏与数据；升级前建议备份数据目录。
+- Docker Compose：停止服务 → 替换部署文件并重新构建镜像 → `up -d`。命名卷 `openatlas_data` 会保留，数据库 schema 自动迁移；升级前建议执行一次备份。
 - 裸机：`systemctl stop openatlas` → 替换 `/opt/openatlas/openatlas` → `systemctl start openatlas`。
-- 回滚：停止服务，恢复升级前备份 DB 与旧版本二进制/镜像；RC1/RC2 包保持只读归档可用（`work`/项目根保留）。新版本功能（schema v2/v3 字段、索引）回滚到 RC1 不保证完全可用，请使用升级前备份。
+- 回滚：停止服务，恢复升级前的数据库备份以及旧版本二进制或镜像。
 
 ## 8. 安全说明
 
@@ -172,8 +172,8 @@ openatlas maint --data-dir <DIR> [--prune-sync] [--trim] [--max-repos 25000]
 - 服务器：Cookie `Secure`+`HttpOnly`+`SameSite=Strict`；Argon2id 64 MiB + 全局并发门限；登录限速 + 会话上限；请求体 64 KiB；未知字段拒绝；CSP 仅同源脚本；HSTS 1 年；`X-Frame-Options: DENY`；`Referrer-Policy`；不可信 Host 返回 403；数据目录单实例锁。
 - 反代信任边界：仅当直连源在 `OPENATLAS_TRUSTED_PROXY_CIDRS`（未配置则需确保应用只被可信网络访问）时采信代理头；`setup.sh` 默认只信任 loopback，Compose 应用端口不发布、仅内部 compose 网络，Caddy 独占宿主 80/443。
 - 外链仅接受精确匹配仓库 `full_name` 的 `https://github.com/<owner>/<repo>`；Vue 文本插值，无 `v-html`、无内联脚本；不执行第三方代码。
-- 日志不记录查询串、Cookie、CSRF、令牌、口令、IP；测试证据已脱敏，不携带真实密码/Token。
-- 详见 `docs/06_威胁模型与安全设计.md` 及 Review 包安全报告。
+- 日志不记录查询串、Cookie、CSRF、令牌、口令或客户端 IP。
+- 详见 [security.md](security.md)。
 
 ## 9. 卸载
 
@@ -208,7 +208,7 @@ sudo userdel openatlas
 |---|---|
 | 双击后浏览器未打开 | 托盘右键「打开 OpenAtlas」；或查看 `%LOCALAPPDATA%\OpenAtlas\logs\openatlas.log` |
 | 端口被占用 | 自动回退随机回环端口；固定端口用 `--port N` |
-| Windows 未知发布者 | RC 未商业签名，属预期；核对包 SHA-256 后选择仍要运行 |
+| Windows 未知发布者 | 项目未购买商业代码签名证书，SmartScreen 出现“未知发布者”提示属预期；核对 Release 附件 SHA-256 后可选择运行 |
 | 同步慢/部分失败 | 匿名限速 10 次/分钟；查看同步状态 `error_message`、`next_retry_at`；可设 `GITHUB_TOKEN` |
 | 搜索不到 1–2 字词 | 短词走 LIKE 回退是预期；可用分类/描述长词提高命中 |
 | 服务器登录 429 | IP 失败锁定或全局 Argon2 并发门限；按 `Retry-After` 稍后重试，勿并发轰炸 |
@@ -221,10 +221,10 @@ sudo userdel openatlas
 | 忘记管理员口令 | 在数据目录运行 `openatlas passwd --data-dir <DIR>` 覆盖 `auth.json` 并重启；旧会话失效 |
 | 数据库损坏 | 停止服务，用 `backups/` 有效备份替换 `openatlas.db`（删旧 `-wal`/`-shm`）后启动并 `maint --integrity` |
 
-## 11. 1.0.0 正式版验证状态与已知边界
+## 11. 已知边界
 
-- **1.0.0 GA 回归（2026-12-27，当前发布二进制）**：`go vet`、`staticcheck`（0 条）、`go test ./... -count=1` 全部通过；`govulncheck v1.11.0` 源码 + Windows 二进制 + Linux 二进制均 `No vulnerabilities found`；许可证审查 Go 随包 21 模块 + 前端 99 包 0 问题；最终 Windows exe 哈希 `62cf0d4ed106a4c1ad900b11aa57a1972b21f5c675ca983ba1a050f18ee6d269`，Linux 二进制哈希 `be660a73ab996eddf230c9dd757dd7d5855dbbb1e054c5f7c67ac3282bf09f9f`；E2E 81/81（首屏 517.0 ms）、HTTP 安全 190/190、无参数双击冒烟 9/9（首次初始化 3149.5 ms）、RC1→1.0.0 / RC2→1.0.0 / 破坏后备份恢复 / 1 MiB 预算注入与恢复 4/4 通过。
-- **RC3 基线证据（1.0.0 沿用，未改动业务逻辑/schema/依赖）**：`go vet`/`staticcheck`/`go test`/`govulncheck`/许可证审查与 `npm audit`；最终 RC3 Windows exe E2E 81/81、HTTP 安全 190/190、冒烟 9/9；25k 数据四并发性能 5/5 次通过（P95 112.5–149.2 ms，QPS 63.9–71.5，0 错误，阈值未降）与深分页（stars 第 900 页 P95 4.89 ms、短词深页 P95 56.6 ms、越界页正常）；RC1→RC3、RC2→RC3、破坏后备份恢复、1 MiB 预算注入/恢复 4/4；真实轮转复核 rotate/defer（真实 GitHub API、403 限流等待重试、404 删除、404 收藏 `invalidated_at` 保护、延迟重试 `next_retry_at`、自动维护/备份）；Ubuntu 22.04 guest 真实 Docker 容器 `openatlas:1.0.0-rc3` 内真实匿名 GitHub 同步 80/80 success（requests 87、seen/upserted 7300、new 2、约 659 s），同步期间搜索/浏览/详情/收藏/退出重登全部可用，容器 healthy，维护 ok/备份生成；审阅包嵌套 JSON 路径脱敏修复并回归。
-- **PARTIAL / 待验证（不按通过计）**：公网 ACME/Let's Encrypt 证书签发（无公网域名）；正常网络主机（不挂载环境网关 CA）上的 Docker 容器真实 GitHub 同步（本次 QEMU 环境因出网网关 TLS 拦截只读挂载了环境 CA，容器 TLS 校验保持开启；不挂载时报 `certificate verify failed` 属预期）；Windows 真实桌面物理点击/托盘点击（自动化使用 Playwright headless 与 Win32 消息验证；人工验收步骤见 Review 包 `05_Windows人工验收操作清单.md`（RC3 历史版见 `rc3_baseline/11_Windows人工验收操作清单.md`））；RC3/1.0.0 未重复 RC2 的 systemd+nginx/Caddy 反代端到端套件（沿用 RC2 历史证据 + RC3 Docker 容器验证）；真实物理 Linux 性能未测。
-- **未做/边界**：商业代码签名（SmartScreen 未知发布者属预期）、ARM64/macOS 构建与测试。
-- **1.0.0 正式发布**：2026-12-27 经用户明确授权，GitHub 仓库 `bytelgy/OpenAtlas` 由私有改为公开，`1.0.0-rc3` 转为正式版 `1.0.0` 并发布正式版 Release。详细证据见 GitHub Release `v1.0.0` 的 `OpenAtlas_1.0.0_Review.zip`、`docs/15_1.0.0_正式版发布说明.md`，以及历史 `OpenAtlas_1.0.0-rc3_Review.zip`；需求/架构/API 见 `docs/01`–`docs/08`。
+- 当前仅提供 Windows amd64 与 Linux amd64 构建，不提供 ARM64 或 macOS 构建。
+- Windows 可执行文件未使用商业代码签名证书，SmartScreen 可能显示“未知发布者”。
+- 服务器模式为单管理员单实例部署，适用于个人自部署场景。
+- Docker 容器日志、裸机 journald 与反向代理日志不计入应用数据总预算，需由运维按主机容量单独配置。
+- 运行时不调用 AI 模型或付费 API；项目的分类、同步与复核能力完全依赖本地规则与 GitHub 公开 API。

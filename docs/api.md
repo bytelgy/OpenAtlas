@@ -1,6 +1,6 @@
-# OpenAtlas HTTP API 契约
+# OpenAtlas HTTP API 说明
 
-版本：v1（1.0.0）  
+版本：v1（OpenAtlas 1.0.0）
 所有响应均为 `application/json; charset=utf-8`（静态资源除外）。错误体统一：
 
 ```json
