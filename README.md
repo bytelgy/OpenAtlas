@@ -107,9 +107,9 @@ cd web && npm ci && npm run build && cd ..
 go test ./... -count=1
 
 # 3. 本机 / Windows GUI / Linux 服务器二进制
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o openatlas ./cmd/openatlas
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H=windowsgui" -o OpenAtlas.exe ./cmd/openatlas
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o openatlas-linux ./cmd/openatlas
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o openatlas ./cmd/openatlas
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -H=windowsgui" -o OpenAtlas.exe ./cmd/openatlas
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o openatlas-linux ./cmd/openatlas
 ```
 
 国内网络可设置 `GOPROXY=https://goproxy.cn,direct` 与 npm registry `https://registry.npmmirror.com`。
@@ -164,7 +164,7 @@ go run ./scripts/seedgen --out ./internal/app/seed/catalog.json.gz
 
 ## 验证状态（1.0.0 正式版）
 
-- **PASS — 1.0.0 GA 构建与回归（2026-12-27）**：版本标识更新为 `1.0.0`，重建 `web/dist`、Windows `OpenAtlas.exe`（SHA-256 `5b9e82be42c58edc2a9d507580a6689a91fe72fea8464acd4b4b375d3cbb7abb`）与 Linux `openatlas`（SHA-256 `f50c2a43275e34bf8774ff376ce911f7674dcc0eaadaad86bdd1fea26d713b9b`）；`go vet`、`staticcheck`、`go test ./...` 通过；`govulncheck` 源码 + 两个二进制无漏洞；许可证审查 0 问题；E2E 81/81（首屏 358.4 ms）、HTTP 安全 190/190、无参数冒烟 9/9、RC1/RC2→1.0.0 升级/备份恢复/预算保护 4/4 全部通过。
+- **PASS — 1.0.0 GA 构建与回归（2026-12-27）**：版本标识更新为 `1.0.0`，重建 `web/dist`、Windows `OpenAtlas.exe`（SHA-256 `62cf0d4ed106a4c1ad900b11aa57a1972b21f5c675ca983ba1a050f18ee6d269`）与 Linux `openatlas`（SHA-256 `be660a73ab996eddf230c9dd757dd7d5855dbbb1e054c5f7c67ac3282bf09f9f`）；`go vet`、`staticcheck`、`go test ./...` 通过；`govulncheck` 源码 + 两个二进制无漏洞；许可证审查 0 问题；E2E 81/81（首屏 517.0 ms）、HTTP 安全 190/190、无参数冒烟 9/9、RC1/RC2→1.0.0 升级/备份恢复/预算保护 4/4 全部通过。
 
 - **PASS — 静态与供应链**：`go vet ./...`、`staticcheck ./...`（RC2 基线 6 条已修复，最终 0 条）、`go test ./... -count=1` 全通过；`govulncheck v1.11.0` 源码及 Windows/Linux 二进制均 `No vulnerabilities found`；许可证审查 21 个随包 Go 模块 + 99 个前端包无问题（测试专用 `golang-lru/v2` MPL-2.0 不随包）；`npm audit` 生产/全量均 0 漏洞。
 - **PASS — 功能与目标环境**：最终 RC3 Windows 二进制 E2E 81/81（首屏 486.7 ms）、HTTP 安全 190/190、无参数双击冒烟 9/9；RC1→RC3、RC2→RC3、破坏后备份恢复、1 MiB 预算注入与恢复 4 场景全部通过（schema 自动迁移到 v3，收藏与计数保留，超预算 blocked/507 正常）。

@@ -19,11 +19,11 @@ All notable changes to OpenAtlas are documented in this file.
 | `go vet` / `staticcheck` / `go test ./... -count=1` | 全部 PASS（staticcheck 0 条） |
 | `govulncheck`（源码 + Windows/Linux 二进制） | 均 `No vulnerabilities found`（v1.11.0） |
 | 依赖许可证审计 | Go 随包 21 模块 + 前端 99 包 0 问题 |
-| 1.0.0 Windows exe SHA-256 | `5b9e82be42c58edc2a9d507580a6689a91fe72fea8464acd4b4b375d3cbb7abb` |
-| 1.0.0 Linux 二进制 SHA-256 | `f50c2a43275e34bf8774ff376ce911f7674dcc0eaadaad86bdd1fea26d713b9b` |
-| Playwright E2E（1.0.0 exe） | 81/81 PASS，首屏 358.4 ms，25.98 s |
+| 1.0.0 Windows exe SHA-256 | `62cf0d4ed106a4c1ad900b11aa57a1972b21f5c675ca983ba1a050f18ee6d269` |
+| 1.0.0 Linux 二进制 SHA-256 | `be660a73ab996eddf230c9dd757dd7d5855dbbb1e054c5f7c67ac3282bf09f9f` |
+| Playwright E2E（1.0.0 exe） | 81/81 PASS，首屏 517.0 ms，25.32 s |
 | HTTP 安全回归（1.0.0 exe） | 190/190 PASS |
-| 无参数双击冒烟（1.0.0 exe） | 9/9 PASS（startup 2588.0 ms 首次初始化） |
+| 无参数双击冒烟（1.0.0 exe） | 9/9 PASS（startup 3149.5 ms 首次初始化） |
 | 升级 / 恢复 / 预算（1.0.0 exe） | RC1→1.0.0、RC2→1.0.0、破坏后备份恢复、1 MiB 预算注入与恢复 4/4 PASS |
 | RC3 基线证据（沿用） | 25k 四并发 5/5（P95 112.5–149.2 ms、QPS 63.9–71.5、0 错误）、深分页、真实轮转复核、Docker 真实同步 80/80、脱敏修复；GA 轮次未改动业务逻辑，详见 `docs/10`–`docs/14` |
 | 待验证（不按通过计） | 公网 ACME；正常网络（不挂环境网关 CA）Docker 真同步；Windows 真实桌面物理点击/托盘点击；商业代码签名；systemd+nginx/Caddy 反代套件复跑；ARM64/macOS；真实物理 Linux 性能 |
