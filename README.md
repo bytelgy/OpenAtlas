@@ -2,7 +2,9 @@
 
 **免费、开源、面向个人的自部署开源项目发现工具** —— 以 GitHub 为主要资源来源，覆盖全领域开源项目及 AI 生态资源（MCP、Skill、Agent、Plugin、Prompt 等）。
 
-> 当前版本：`1.0.0-rc3`（Release Candidate 3，最终收尾候选验收版；**不是 GA，未公开发布**）。RC3 最终收尾修改清单、原始证据、失败记录、最终验收报告与遗留项见 `OpenAtlas_1.0.0-rc3_Review.zip` 及 `docs/10`–`docs/14`；Windows 人工验收步骤见审阅包 `11_Windows人工验收操作清单.md`。
+> 当前版本：`1.0.0`（正式版 GA，2026-12-27 发布）。本版将 `1.0.0-rc3` 转为正式版：更新版本标识、重建前端与二进制并重跑核心回归；未改变 RC3 的架构、数据库 schema、依赖与功能范围。RC3 基线测试报告、性能优化、真实同步/轮转证据与遗留项见 `docs/10`–`docs/14`，1.0.0 发布说明与 GA 回归结果见 `docs/15`。
+>
+> GitHub 仓库：<https://github.com/bytelgy/OpenAtlas> · 正式版下载：<https://github.com/bytelgy/OpenAtlas/releases/tag/v1.0.0>
 
 ## 核心特性
 
@@ -22,7 +24,7 @@
 
 ### 方式一：Windows 本地模式（普通用户）
 
-1. 解压 `OpenAtlas_1.0.0-rc3_Windows.zip` 到普通文件夹（建议非系统盘）。
+1. 解压 `OpenAtlas_1.0.0_Windows.zip` 到普通文件夹（建议非系统盘）。
 2. 双击 `OpenAtlas.exe`，程序自动打开浏览器进入 OpenAtlas 页面。
 3. 系统托盘出现 OpenAtlas 图标：右键菜单可「打开 OpenAtlas」或「退出 OpenAtlas」；也可在页面右上角点击退出按钮安全退出。
 4. 数据保存在 `%LOCALAPPDATA%\OpenAtlas\`（可用环境变量 `OPENATLAS_DATA_DIR` 覆盖）；卸载时退出后删除该目录即可。
@@ -158,17 +160,20 @@ go run ./scripts/seedgen --out ./internal/app/seed/catalog.json.gz
 - 服务器模式：`/auth/local` 与 `/api/auth/local` 返回 404，`/api/app/shutdown` 返回 403；Argon2id 口令哈希；全局 Argon2 并发门限（登录压力下拒绝/排队而非无限耗尽内存）+ 会话上限 + 登录失败 5 次/5 分钟/IP 锁定 + 限速表上限；不安全方法要求同源 + `X-CSRF-Token`；CSP、HSTS、`X-Content-Type-Options`、`X-Frame-Options: DENY`、Referrer-Policy 等安全头；请求体 64 KiB 上限；未知字段拒绝；不记录查询串/令牌/口令/IP。
 - 单实例数据目录锁：本地/服务器进程维护 `.openatlas.lock`，服务器模式与 `maint` 不会产生第二个并发写者。
 - 外链仅允许与仓库 `full_name` 精确对应的 `https://github.com/<owner>/<repo>`；前端不渲染远程 HTML/Markdown，不执行第三方项目代码。
-- 详见 [docs/06_威胁模型与安全设计.md](docs/06_威胁模型与安全设计.md) 与 RC3 审阅包中的安全审查报告（`docs/12`）。
+- 详见 [docs/06_威胁模型与安全设计.md](docs/06_威胁模型与安全设计.md)、`docs/12` 安全审查报告与 `docs/15` 正式版发布说明。
 
-## 验证状态（RC3 摘要，详见 Review 包）
+## 验证状态（1.0.0 正式版）
+
+- **PASS — 1.0.0 GA 构建与回归（2026-12-27）**：版本标识更新为 `1.0.0`，重建 `web/dist`、Windows `OpenAtlas.exe`（SHA-256 `5b9e82be42c58edc2a9d507580a6689a91fe72fea8464acd4b4b375d3cbb7abb`）与 Linux `openatlas`（SHA-256 `f50c2a43275e34bf8774ff376ce911f7674dcc0eaadaad86bdd1fea26d713b9b`）；`go vet`、`staticcheck`、`go test ./...` 通过；`govulncheck` 源码 + 两个二进制无漏洞；许可证审查 0 问题；E2E 81/81（首屏 358.4 ms）、HTTP 安全 190/190、无参数冒烟 9/9、RC1/RC2→1.0.0 升级/备份恢复/预算保护 4/4 全部通过。
 
 - **PASS — 静态与供应链**：`go vet ./...`、`staticcheck ./...`（RC2 基线 6 条已修复，最终 0 条）、`go test ./... -count=1` 全通过；`govulncheck v1.11.0` 源码及 Windows/Linux 二进制均 `No vulnerabilities found`；许可证审查 21 个随包 Go 模块 + 99 个前端包无问题（测试专用 `golang-lru/v2` MPL-2.0 不随包）；`npm audit` 生产/全量均 0 漏洞。
 - **PASS — 功能与目标环境**：最终 RC3 Windows 二进制 E2E 81/81（首屏 486.7 ms）、HTTP 安全 190/190、无参数双击冒烟 9/9；RC1→RC3、RC2→RC3、破坏后备份恢复、1 MiB 预算注入与恢复 4 场景全部通过（schema 自动迁移到 v3，收藏与计数保留，超预算 blocked/507 正常）。
 - **PASS — 25k 性能与深分页**：schema v3 部分覆盖索引 + ANALYZE + 短词索引窗口快路径后，25,000 条数据四并发混合 5/5 次通过（P95 112.5–149.2 ms，QPS 63.9–71.5，0 错误；阈值 400 ms/QPS 15 未降低）；深分页 stars 第 900 页 P95 4.89 ms；短词 `q=ai` 深页 P95 56.6 ms；越界页正常返回空列表与精确 total。
 - **PASS — 真实轮转复核与 Docker 真同步**：使用生产采集/数据库/GitHub 包真实调用 GitHub API 触发 rotate/defer 两轮，验证真实 403 限速等待重试、失效/404 删除、404 收藏 `invalidated_at` 保护、延迟重试 `next_retry_at` 与自动维护/备份；Ubuntu 22.04 QEMU guest 中 `openatlas:1.0.0-rc3` 容器内真实匿名 GitHub 同步 **80/80 success**（requests 87、seen/upserted 7300、new 2、约 659 s），同步期间搜索/浏览/收藏/退出重登全部可用，维护 ok 并生成备份；TLS 校验证书始终开启（仅只读挂载环境出网网关 CA，未关闭验证）。
 - **PASS — 审阅包脱敏修复**：共享脱敏器支持任意层反斜杠转义，修复嵌套 JSON 字符串中 Windows 本地路径遗漏；回归自测通过，打包后独立校验再次扫描。
-- **待验证（不按通过计）**：公网域名 ACME/Let's Encrypt 自动签发；正常网络主机（不注入测试环境网关 CA）上的 Docker 容器真实同步（本次容器测试环境为网关 TLS 拦截网络，证书验证保持开启）；Windows 真实桌面物理鼠标点击/托盘点击（自动化环境使用 Playwright headless 与 Win32 消息验证）；商业代码签名（未购买证书，SmartScreen 会提示未知发布者）；RC3 未重新执行 RC2 的 systemd+nginx/Caddy 反代端到端套件（沿用 RC2 历史证据，RC3 完成 Docker 容器真同步）。
-- **BLOCKED / 未做**：GA 宣布、公开发布、上传源码托管平台；须等待用户最终验收与另行授权。
+- **RC3 基线证据（1.0.0 沿用）**：以下验证在 1.0.0-rc3 上完成；1.0.0 仅变更版本标识并重建前端，未改动业务逻辑、schema、依赖与查询代码，故性能优化、真实轮转复核、Docker 真实同步与脱敏证据继续适用。
+- **待验证（不按通过计）**：公网域名 ACME/Let's Encrypt 自动签发；正常网络主机（不注入测试环境网关 CA）上的 Docker 容器真实同步（本次容器测试环境为网关 TLS 拦截网络，证书验证保持开启）；Windows 真实桌面物理鼠标点击/托盘点击（自动化环境使用 Playwright headless 与 Win32 消息验证）；商业代码签名（未购买证书，SmartScreen 会提示未知发布者）；RC3/1.0.0 未重新执行 RC2 的 systemd+nginx/Caddy 反代端到端套件（沿用 RC2 历史证据，RC3 完成 Docker 容器真同步）。
+- **公开状态**：2026-12-27 经用户明确授权，仓库已由私有改为公开，`1.0.0-rc3` 转正式版 `1.0.0` 并在 GitHub 发布正式版 Release。
 
 ## 文档索引
 
@@ -183,7 +188,8 @@ go run ./scripts/seedgen --out ./internal/app/seed/catalog.json.gz
 | `docs/07_测试标准与计划.md` | 测试标准与计划 |
 | `docs/08_开发计划.md` | 里程碑与开发计划 |
 | `docs/09_安装使用维护与卸载.md` | 安装、使用、维护、卸载说明 |
-| `docs/10`–`docs/14` | RC3 功能/性能/安全/最终验收报告、已知问题与优化清单 |
+| `docs/10`–`docs/14` | RC3 功能/性能/安全/最终验收报告、已知问题与优化清单（历史基线证据） |
+| `docs/15_1.0.0_正式版发布说明.md` | 1.0.0 GA 变更、GA 回归结果、遗留项与发布信息 |
 | `deploy/README.md` | 服务器部署指南（Docker Compose / 裸机） |
 
 ## 许可证

@@ -72,7 +72,7 @@ func NewClient(token string) *Client {
 		BaseURL:     "https://api.github.com",
 		Token:       token,
 		MinInterval: interval,
-		UserAgent:   "OpenAtlas/1.0.0-rc3 (+https://github.com; personal self-hosted catalog)",
+		UserAgent:   "OpenAtlas/1.0.0 (+https://github.com; personal self-hosted catalog)",
 		Now:         time.Now,
 		Sleep:       sleepCtx,
 	}
@@ -280,7 +280,7 @@ func (c *Client) request(ctx context.Context, rawURL string) (*http.Response, []
 	}
 	ua := c.UserAgent
 	if ua == "" {
-		ua = "OpenAtlas/1.0.0-rc3"
+		ua = "OpenAtlas/1.0.0"
 	}
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Accept", "application/vnd.github+json")

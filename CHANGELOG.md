@@ -2,6 +2,32 @@
 
 All notable changes to OpenAtlas are documented in this file.
 
+## [1.0.0] — 2026-12-27
+
+正式版（GA）。以 `1.0.0-rc3`（tag `v1.0.0-rc3` @ `91f8b04`）为基线，经用户 2026-12-27 明确授权，将 RC3 转为正式版并公开 GitHub 仓库。保持 Go + SQLite + Vue 核心架构、数据库 schema v3、依赖与功能范围不变，不新增运行时 AI、付费服务或多用户体系；RC1/RC2/RC3 历史归档保持只读。
+
+### Changed (1.0.0)
+
+- 程序版本标识 `1.0.0-rc3` → `1.0.0`：`internal/app`、`internal/github` User-Agent、`internal/server`、测试期望、`web/package.json`、`web/package-lock.json`、`web/src/App.vue` 兜底版本、部署模板镜像标签与当前版本文档。
+- 重建 `web/dist`、Windows GUI `OpenAtlas.exe` 与 Linux amd64 `openatlas`；更新 README、CHANGELOG、第三方声明、部署指南与 `docs/02`–`docs/09` 当前版本说明；新增 `docs/15_1.0.0_正式版发布说明.md`。
+- GitHub 仓库公开并创建正式 Release `v1.0.0`（非 Pre-release），附件包含 1.0.0 Source/Windows/Server/Review 四个 ZIP 与四个 `.sha256`。
+
+### Verification summary (1.0.0)
+
+| 检查 | 结果 |
+|---|---|
+| `go vet` / `staticcheck` / `go test ./... -count=1` | 全部 PASS（staticcheck 0 条） |
+| `govulncheck`（源码 + Windows/Linux 二进制） | 均 `No vulnerabilities found`（v1.11.0） |
+| 依赖许可证审计 | Go 随包 21 模块 + 前端 99 包 0 问题 |
+| 1.0.0 Windows exe SHA-256 | `5b9e82be42c58edc2a9d507580a6689a91fe72fea8464acd4b4b375d3cbb7abb` |
+| 1.0.0 Linux 二进制 SHA-256 | `f50c2a43275e34bf8774ff376ce911f7674dcc0eaadaad86bdd1fea26d713b9b` |
+| Playwright E2E（1.0.0 exe） | 81/81 PASS，首屏 358.4 ms，25.98 s |
+| HTTP 安全回归（1.0.0 exe） | 190/190 PASS |
+| 无参数双击冒烟（1.0.0 exe） | 9/9 PASS（startup 2588.0 ms 首次初始化） |
+| 升级 / 恢复 / 预算（1.0.0 exe） | RC1→1.0.0、RC2→1.0.0、破坏后备份恢复、1 MiB 预算注入与恢复 4/4 PASS |
+| RC3 基线证据（沿用） | 25k 四并发 5/5（P95 112.5–149.2 ms、QPS 63.9–71.5、0 错误）、深分页、真实轮转复核、Docker 真实同步 80/80、脱敏修复；GA 轮次未改动业务逻辑，详见 `docs/10`–`docs/14` |
+| 待验证（不按通过计） | 公网 ACME；正常网络（不挂环境网关 CA）Docker 真同步；Windows 真实桌面物理点击/托盘点击；商业代码签名；systemd+nginx/Caddy 反代套件复跑；ARM64/macOS；真实物理 Linux 性能 |
+
 ## [1.0.0-rc3] — 2026-12-26
 
 RC3 最终收尾候选版，以 `1.0.0-rc2`（tag `v1.0.0-rc2` @ `38ef518`）为基线，完成 RC2 独立审查后的最终收尾任务。**仍为 Release Candidate，不是 GA，未公开发布**。保留 Go + SQLite + Vue 架构、无新增运行时依赖、无 AI/付费服务/多用户体系；RC1、RC2 归档包保持只读未改动。

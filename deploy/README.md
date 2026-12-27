@@ -1,4 +1,4 @@
-# OpenAtlas 服务器部署指南（RC3）
+# OpenAtlas 服务器部署指南（1.0.0）
 
 本目录提供 Linux 服务器部署文件。**Source 包**包含源码构建用 `deploy/Dockerfile`（多阶段 Go 构建）；**Server 包**自包含，根目录含预编译 `openatlas`，`deploy/Dockerfile` 是运行时 Dockerfile 的副本（`Dockerfile.runtime` 原样保留）。
 
@@ -39,7 +39,7 @@ cp deploy/.env.example deploy/.env
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env build
 ```
 
-- **Server 包**：使用交付的 Linux amd64 二进制；仅需本地可用的 `alpine:3.21` 基础镜像（或网络可拉取）；无 apk 网络步骤、无 Go/Node 源码需求；镜像 `openatlas:1.0.0-rc3`。
+- **Server 包**：使用交付的 Linux amd64 二进制；仅需本地可用的 `alpine:3.21` 基础镜像（或网络可拉取）；无 apk 网络步骤、无 Go/Node 源码需求；镜像 `openatlas:1.0.0`。
 - **Source 包**：多阶段构建，`golang:1.26-alpine` 构建阶段会执行 `go mod download`，需网络/代理访问 Go 模块源；`web/dist` 已内嵌于仓库，无需 Node.js。
 
 ### 3. 初始化管理员口令（生成 `/data/auth.json`）
@@ -128,7 +128,7 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env start openatl
 ```bash
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env down    # 保留数据卷
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env down -v # 同时删除数据卷（不可恢复）
-docker rmi openatlas:1.0.0-rc3 caddy:2-alpine                            # 可选
+docker rmi openatlas:1.0.0 caddy:2-alpine                            # 可选
 ```
 
 ## 二、裸机 Linux 部署（二进制 + systemd + Nginx/Caddy TLS）

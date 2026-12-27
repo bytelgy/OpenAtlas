@@ -105,7 +105,7 @@ func New(cfg Config, store *database.Store) (*Server, error) {
 		return nil, fmt.Errorf("unknown mode %q", cfg.Mode)
 	}
 	if cfg.Version == "" {
-		cfg.Version = "1.0.0-rc3"
+		cfg.Version = "1.0.0"
 	}
 	if cfg.SessionTTL <= 0 {
 		cfg.SessionTTL = 24 * time.Hour

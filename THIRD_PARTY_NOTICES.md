@@ -1,6 +1,6 @@
 # Third-Party Notices / 第三方依赖声明
 
-OpenAtlas 1.0.0-rc3 is licensed under the MIT License (see `LICENSE`).
+OpenAtlas 1.0.0 is licensed under the MIT License (see `LICENSE`).
 It is built with the following open-source components. Only permissively licensed
 components (MIT / BSD-2 / BSD-3 / Apache-2.0) are used; no copyleft dependencies
 are linked into the product binaries.
