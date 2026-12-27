@@ -178,7 +178,7 @@ openatlas/
 | [docs/usage.md](docs/usage.md) | 安装、使用、配置、维护、备份恢复与卸载 |
 | [docs/architecture.md](docs/architecture.md) | 系统架构与数据模型 |
 | [docs/api.md](docs/api.md) | HTTP API 说明 |
-| [docs/security.md](docs/security.md) | 威胁模型与安全设计 |
+| [docs/security-model.md](docs/security-model.md) | 威胁模型与安全设计 |
 | [deploy/README.md](deploy/README.md) | Linux 服务器部署指南 |
 
 ## 参与贡献

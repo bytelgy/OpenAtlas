@@ -28,4 +28,4 @@
 - 服务器模式要求部署在 HTTPS 反向代理之后，应用容器不直接暴露公网端口。
 - 项目不会执行所收录第三方项目的代码，也不会在日志中记录令牌、密码或 Cookie。
 
-更多设计说明见 [docs/security.md](docs/security.md)。
+更多设计说明见 [docs/security-model.md](docs/security-model.md)。

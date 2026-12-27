@@ -173,7 +173,7 @@ openatlas maint --data-dir <DIR> [--prune-sync] [--trim] [--max-repos 25000]
 - 反代信任边界：仅当直连源在 `OPENATLAS_TRUSTED_PROXY_CIDRS`（未配置则需确保应用只被可信网络访问）时采信代理头；`setup.sh` 默认只信任 loopback，Compose 应用端口不发布、仅内部 compose 网络，Caddy 独占宿主 80/443。
 - 外链仅接受精确匹配仓库 `full_name` 的 `https://github.com/<owner>/<repo>`；Vue 文本插值，无 `v-html`、无内联脚本；不执行第三方代码。
 - 日志不记录查询串、Cookie、CSRF、令牌、口令或客户端 IP。
-- 详见 [security.md](security.md)。
+- 详见 [security.md](security-model.md)。
 
 ## 9. 卸载
 

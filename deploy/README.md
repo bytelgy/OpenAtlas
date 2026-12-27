@@ -224,4 +224,4 @@ sudo userdel openatlas
 - `OPENATLAS_TRUST_PROXY=1` 只应在可信代理之后启用，并通过 `OPENATLAS_TRUSTED_PROXY_CIDRS` 限制可注入代理头的源地址。
 - `auth.json` 仅保存管理员用户名与 Argon2id 哈希，建议单独安全备份；数据库备份不包含 `auth.json`。
 - 应用容器以非 root 用户运行，移除全部 Linux capabilities，并限制内存与进程数；数据目录使用单实例锁，避免服务与离线维护并发写入。
-- 更多安全设计见 [docs/security.md](../docs/security.md)。
+- 更多安全设计见 [docs/security-model.md](../docs/security-model.md)。
