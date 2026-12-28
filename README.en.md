@@ -11,9 +11,9 @@
 
 **A self-hosted, local-first GitHub project discovery and catalog manager for individuals. It ships with an offline snapshot of 5,603 projects across 19 technical categories and AI ecosystem resources (MCP, Skills, Agents, Plugins, Prompts, and more), built with Go + SQLite + Vue as a single binary — your catalog stays in your hands.**
 
-> Current version: `1.0.0` (2026-12-27) · [Download the latest release](https://github.com/bytelgy/OpenAtlas/releases/latest)
+> Current version: `1.1.0` (2026-12-28) · [Download the latest release](https://github.com/bytelgy/OpenAtlas/releases/latest)
 
-![OpenAtlas home page](docs/assets/screenshot-home.png)
+![OpenAtlas home page](docs/assets/screenshot-home-en.png)
 
 ## Why OpenAtlas
 
@@ -27,12 +27,13 @@ GitHub search is great for finding one specific repository, but it is not design
 
 ### Search and filtering
 
-![Search and resource-type filters](docs/assets/screenshot-search-filter.png)
+![Search and resource-type filters](docs/assets/screenshot-search-filter-en.png)
 
 Search by keyword and filter by category, resource type, programming language, Stars, update time, license, fork status, archive status, sorting, and favorites only. Filters are synchronized to the URL, so filtered views can be shared or bookmarked.
 
 ## Features
 
+- **Bilingual interface**: the UI automatically follows the browser language (Simplified Chinese or English) and can be switched manually from the top bar; the preference is saved in the browser.
 - **Project discovery and browsing**: bundled catalog snapshot of 5,603 GitHub projects covering the AI ecosystem (MCP, Skills, Agents, Plugins, Prompts, and more) and 20 technical domains, ready offline on first launch.
 - **Categories and resource types**: 19 fixed categories and 6 resource types, produced by deterministic rules with no AI models or paid APIs.
 - **Search and filters**: keyword, category, resource type, language, Stars, update time, archive status, fork status, license, and favorites filters; short CJK queries fall back to `LIKE`, while longer queries use the SQLite FTS5 trigram index.
@@ -43,8 +44,6 @@ Search by keyword and filter by category, resource type, programming language, S
   - **Windows local mode**: double-click `OpenAtlas.exe`; listens on `127.0.0.1` only, with a system tray icon and a one-time local login token.
   - **Linux server mode**: Docker Compose + Caddy template and bare-metal systemd + Nginx/Caddy deployment, with Argon2id admin login, CSRF protection, security headers, and session management.
 - **What it does not do**: it does not install, execute, or test listed projects, does not host source code, and does not depend on AI services or paid APIs at runtime.
-
-> Note: the web interface is currently in Simplified Chinese. This README is available in both Chinese and English.
 
 ## Tech stack
 
@@ -61,9 +60,9 @@ Search by keyword and filter by category, resource type, programming language, S
 
 ### Windows (local mode)
 
-1. Download `OpenAtlas_1.0.0_Windows.zip` from [Releases](https://github.com/bytelgy/OpenAtlas/releases/latest) and extract it to a regular folder.
+1. Download `OpenAtlas_1.1.0_Windows.zip` from [Releases](https://github.com/bytelgy/OpenAtlas/releases/latest) and extract it to a regular folder.
 2. Double-click `OpenAtlas.exe`. It initializes local data and opens your default browser automatically.
-3. Click "退出 OpenAtlas" (Exit OpenAtlas) in the top-right corner of the page, or right-click the system tray icon and choose exit.
+3. Click "Exit app" in the top-right corner of the page, or right-click the system tray icon and choose exit.
 4. Data is stored in `%LOCALAPPDATA%\OpenAtlas\` and can be overridden with `OPENATLAS_DATA_DIR`.
 
 Optional command-line arguments:
@@ -75,7 +74,7 @@ OpenAtlas.exe [local] [--data-dir DIR] [--port -1] [--no-browser] [--no-tray]
 
 ### Docker Compose (Linux server)
 
-Extract `OpenAtlas_1.0.0_Server.zip` from the release and run these commands from the package root:
+Extract `OpenAtlas_1.1.0_Server.zip` from the release and run these commands from the package root:
 
 ```bash
 cp deploy/.env.example deploy/.env

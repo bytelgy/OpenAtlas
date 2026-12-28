@@ -80,7 +80,7 @@ func newTestEnv(t *testing.T, mode string, mutate func(cfg *Config), raws []mode
 		}
 	}
 	cfg := Config{
-		Mode: mode, Version: "1.0.0", WebFS: mapWebFS(),
+		Mode: mode, Version: "1.1.0", WebFS: mapWebFS(),
 		LocalToken: "test-launch-token-123",
 		Logger:     log.New(io.Discard, "", 0),
 		Now:        func() time.Time { return time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC) },
@@ -195,7 +195,7 @@ func TestNewValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if s.cfg.Version != "1.0.0" || s.cfg.SessionTTL != 24*time.Hour || s.cfg.RefreshInterval != 12*time.Hour || s.cfg.DBSoftLimit != 700*1024*1024 || s.cfg.TotalBudget != 1024*1024*1024 || s.cfg.MaxRepos != database.DefaultMaxRepos {
+	if s.cfg.Version != "1.1.0" || s.cfg.SessionTTL != 24*time.Hour || s.cfg.RefreshInterval != 12*time.Hour || s.cfg.DBSoftLimit != 700*1024*1024 || s.cfg.TotalBudget != 1024*1024*1024 || s.cfg.MaxRepos != database.DefaultMaxRepos {
 		t.Fatalf("defaults wrong: %+v", s.cfg)
 	}
 }
@@ -215,7 +215,7 @@ func TestHealthSecurityHeadersAndRouting(t *testing.T) {
 	}
 	var health map[string]any
 	_ = json.Unmarshal(body, &health)
-	if health["status"] != "ok" || health["service"] != "openatlas" || health["version"] != "1.0.0" || health["time"] != "2026-12-24T12:00:00Z" {
+	if health["status"] != "ok" || health["service"] != "openatlas" || health["version"] != "1.1.0" || health["time"] != "2026-12-24T12:00:00Z" {
 		t.Fatalf("health body=%v", health)
 	}
 	csp := hdr.Get("Content-Security-Policy")
@@ -826,7 +826,7 @@ func TestMetaSyncShutdownFlow(t *testing.T) {
 	if err := json.Unmarshal(body, &meta); err != nil {
 		t.Fatal(err)
 	}
-	if meta.Version != "1.0.0" || meta.Mode != "local" || meta.TotalRepos != 0 || meta.FavoriteCount != 0 || meta.DBBytes <= 0 || meta.DBSoftLimit != 700*1024*1024 || meta.MaxRepos != 50000 {
+	if meta.Version != "1.1.0" || meta.Mode != "local" || meta.TotalRepos != 0 || meta.FavoriteCount != 0 || meta.DBBytes <= 0 || meta.DBSoftLimit != 700*1024*1024 || meta.MaxRepos != 50000 {
 		t.Fatalf("meta fields wrong: %+v", meta)
 	}
 	if len(meta.Categories) != 19 || len(meta.ResourceTypes) != 6 || !meta.Features.LocalShutdown || !meta.Features.CanSync || meta.SyncRunning || meta.LastSync != nil || meta.LastSuccess != nil || meta.Storage.BudgetBytes != 1024*1024*1024 || meta.Storage.TotalBytes <= 0 {

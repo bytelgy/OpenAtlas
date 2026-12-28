@@ -1,6 +1,6 @@
 # OpenAtlas 使用与维护指南
 
-适用版本：`1.0.0`。本文面向用户与运维人员；开发构建说明见仓库 [README.md](../README.md)。
+适用版本：`1.1.0`。本文面向用户与运维人员；开发构建说明见仓库 [README.md](../README.md)。
 
 ## 1. 产品概述
 
@@ -26,7 +26,7 @@ OpenAtlas 是免费、开源、面向个人的自部署软件，用于发现、�
 
 ### 3.1 安装与首次启动
 
-1. 解压 `OpenAtlas_1.0.0_Windows.zip` 到普通文件夹（例如 `D:\OpenAtlas\`）。
+1. 解压 `OpenAtlas_1.1.0_Windows.zip` 到普通文件夹（例如 `D:\OpenAtlas\`）。
 2. 双击 `OpenAtlas.exe`：
    - 首次启动在 `%LOCALAPPDATA%\OpenAtlas\` 创建数据目录、初始化数据库并导入内置种子（离线快照，约 5,603 个项目：80 条查询、20 个领域，无 Fork）。
    - 仅监听 `127.0.0.1` 回环端口（默认 `38124`，被占用时回退其他回环端口），不暴露局域网/公网。
@@ -189,7 +189,7 @@ openatlas maint --data-dir <DIR> [--prune-sync] [--trim] [--max-repos 25000]
 ```bash
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env down       # 保留数据卷
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env down -v    # 同时删卷（不可恢复）
-docker rmi openatlas:1.0.0 caddy:2-alpine                                 # 可选
+docker rmi openatlas:1.1.0 caddy:2-alpine                                 # 可选
 ```
 
 ### 9.3 裸机 Linux

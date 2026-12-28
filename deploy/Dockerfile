@@ -1,6 +1,6 @@
 # OpenAtlas server image built from source (Linux, CGO-free static Go binary + embedded web UI).
 # Build from the project root:
-#   docker build -f deploy/Dockerfile -t openatlas:1.0.0 .
+#   docker build -f deploy/Dockerfile -t openatlas:1.1.0 .
 
 FROM golang:1.26-alpine AS build
 WORKDIR /src

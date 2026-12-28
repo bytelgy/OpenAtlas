@@ -138,7 +138,7 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
 ```bash
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env down       # 保留数据卷
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env down -v    # 同时删除数据卷（不可恢复）
-docker rmi openatlas:1.0.0 caddy:2-alpine                                     # 可选
+docker rmi openatlas:1.1.0 caddy:2-alpine                                     # 可选
 ```
 
 ## 二、裸机 Linux 部署

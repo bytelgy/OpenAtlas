@@ -229,7 +229,7 @@ def run_local(exe: Path, out: Path, work: Path, pw) -> None:
         check("local.meta.mode", meta.get("mode") == "local", str(meta.get("mode")))
         check("local.meta.seed_loaded", meta.get("total_repos", 0) >= 300, f"total_repos={meta.get('total_repos')}")
         check("local.meta.features", meta.get("features", {}).get("local_shutdown") is True, str(meta.get("features")))
-        check("local.meta.version", str(meta.get("version", "")).startswith("1.0.0"), str(meta.get("version")))
+        check("local.meta.version", str(meta.get("version", "")).startswith("1.1.0"), str(meta.get("version")))
 
         summary = page.inner_text(".results-summary")
         total = parse_total(summary)

@@ -5,6 +5,21 @@ All notable changes to OpenAtlas are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
+## [1.1.0] - 2026-12-28
+
+中英双语界面版本。
+
+### Added
+
+- Web 界面完整支持简体中文与英文：首次打开时根据浏览器语言自动选择，可在顶栏或登录页手动切换，语言偏好保存在浏览器本地。
+- 界面文案、分类、资源类型、许可证标签、相对时间、筛选选项、分页、空态、确认对话框、登录页与错误提示均已本地化。
+- 英文界面截图与英文 README 同步更新，并补充语言切换的说明。
+
+### Changed
+
+- 版本号更新为 `1.1.0`，Windows 与 Linux 构建产物、部署模板及文档同步更新。
+- 服务端返回的未知错误在英文界面下回退为本地化提示，避免中英文混杂。
+
 ## [1.0.0] - 2026-12-27
 
 首个正式版本。
@@ -26,4 +41,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 - 服务器模式提供 Argon2id 密码哈希、登录限速、全局 Argon2 并发门限、安全响应头（CSP、HSTS、`X-Frame-Options` 等）、CSRF 校验和严格的外链白名单。
 - 不执行所收录项目的代码，不加载外部 CDN 资源，不在日志中记录令牌、密码或敏感认证信息。
 
+[1.1.0]: https://github.com/bytelgy/OpenAtlas/releases/tag/v1.1.0
 [1.0.0]: https://github.com/bytelgy/OpenAtlas/releases/tag/v1.0.0

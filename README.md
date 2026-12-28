@@ -11,7 +11,7 @@
 
 **面向个人自部署的 GitHub 开源项目发现与目录管理工具：内置 5,603 个项目的离线快照，覆盖 19 个技术分类和 AI 生态资源（MCP、Skill、Agent、Plugin、Prompt 等），使用 Go + SQLite + Vue 构建，单二进制运行，数据完全掌握在自己手里。**
 
-> 当前版本：`1.0.0`（2026-12-27） · 下载与更新：[Releases](https://github.com/bytelgy/OpenAtlas/releases/latest)
+> 当前版本：`1.1.0`（2026-12-28） · 下载与更新：[Releases](https://github.com/bytelgy/OpenAtlas/releases/latest)
 
 ![OpenAtlas 首页](docs/assets/screenshot-home.png)
 
@@ -33,6 +33,7 @@ GitHub 搜索适合“找某一个仓库”，但很难持续维护一份属于�
 
 ## 功能特性
 
+- **中英双语界面**：界面自动跟随浏览器语言（简体中文或英文），也可以在顶栏手动切换；语言偏好保存在本机浏览器中。
 - **项目发现与浏览**：内置 5,603 个 GitHub 开源项目的分类快照，覆盖 AI 生态（MCP、Skill、Agent、Plugin、Prompt 等）及 20 个技术领域，首次启动即可离线使用。
 - **分类与资源类型**：19 个固定分类与 6 种资源类型，完全基于确定性规则，不调用 AI 模型或付费 API。
 - **搜索与筛选**：支持关键词、分类、资源类型、编程语言、Stars、更新时间、归档状态、Fork 状态、许可证与收藏筛选；中文短词使用 LIKE 回退，长词使用 SQLite FTS5 trigram 索引。
@@ -59,9 +60,9 @@ GitHub 搜索适合“找某一个仓库”，但很难持续维护一份属于�
 
 ### Windows 本地模式
 
-1. 从 [Releases](https://github.com/bytelgy/OpenAtlas/releases/latest) 下载 `OpenAtlas_1.0.0_Windows.zip` 并解压到普通文件夹。
+1. 从 [Releases](https://github.com/bytelgy/OpenAtlas/releases/latest) 下载 `OpenAtlas_1.1.0_Windows.zip` 并解压到普通文件夹。
 2. 双击 `OpenAtlas.exe`，程序会初始化本地数据并自动打开默认浏览器。
-3. 在页面右上角点击「退出 OpenAtlas」，或右键系统托盘图标选择退出。
+3. 在页面右上角点击「退出应用」，或右键系统托盘图标选择退出。
 4. 数据保存在 `%LOCALAPPDATA%\OpenAtlas\`（可通过 `OPENATLAS_DATA_DIR` 覆盖）。
 
 可选命令行参数：
@@ -73,7 +74,7 @@ OpenAtlas.exe [local] [--data-dir DIR] [--port -1] [--no-browser] [--no-tray]
 
 ### Docker Compose 部署（Linux 服务器）
 
-从 Release 的 `OpenAtlas_1.0.0_Server.zip` 解压后，在包根目录执行：
+从 Release 的 `OpenAtlas_1.1.0_Server.zip` 解压后，在包根目录执行：
 
 ```bash
 cp deploy/.env.example deploy/.env

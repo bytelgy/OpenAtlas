@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	Version                = "1.0.0"
+	Version                = "1.1.0"
 	DefaultLocalPort       = 38124
 	DefaultServerListen    = "127.0.0.1:8080"
 	DefaultRefresh         = 12 * time.Hour

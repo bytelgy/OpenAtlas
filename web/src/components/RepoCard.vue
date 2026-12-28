@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { Repo } from '../types'
 import { avatarGradient, formatCompact, formatDate, formatRelative, initialOf, languageColor } from '../format'
+import { categoryText, locale, resourceTypeText, t } from '../i18n'
 
 const props = defineProps<{ repo: Repo }>()
 defineEmits<{ (e: 'toggle-favorite', repo: Repo): void }>()
@@ -10,15 +11,32 @@ const visibleTopics = computed(() => props.repo.topics.slice(0, 4))
 const moreTopics = computed(() => Math.max(0, props.repo.topics.length - 4))
 const pushDate = computed(() => props.repo.github_pushed_at || props.repo.github_updated_at)
 const updatedText = computed(() => formatRelative(pushDate.value))
-const pushedTitle = computed(() => `最近推送：${formatDate(pushDate.value)}`)
+const pushedTitle = computed(() => t('repo.lastPush', { date: formatDate(pushDate.value) }))
 const reviewTitle = computed(() => {
   const parts: string[] = []
-  if (props.repo.last_reviewed_at) parts.push(`最近复核：${formatDate(props.repo.last_reviewed_at)}`)
-  if (props.repo.invalidated_at) parts.push(`上游已失效：${formatDate(props.repo.invalidated_at)}`)
+  if (props.repo.last_reviewed_at) parts.push(t('repo.lastReviewed', { date: formatDate(props.repo.last_reviewed_at) }))
+  if (props.repo.invalidated_at) parts.push(t('repo.invalidatedAt', { date: formatDate(props.repo.invalidated_at) }))
   return parts.join(' · ')
 })
 const starsText = computed(() => formatCompact(props.repo.stars))
 const forksText = computed(() => formatCompact(props.repo.forks))
+const isOtherLicense = computed(() => (props.repo.license || '').toLowerCase() === 'other')
+const licenseDisplay = computed(() => {
+  void locale.value
+  return isOtherLicense.value ? t('repo.licenseOther') : props.repo.license
+})
+const licenseTitle = computed(() => {
+  const name = isOtherLicense.value ? t('repo.licenseOtherDesc') : props.repo.license
+  return t('repo.licenseTitle', { license: name })
+})
+const typeLabel = computed(() => resourceTypeText(props.repo.resource_type, props.repo.resource_type_label))
+const categoryLabel = computed(() => categoryText(props.repo.category, props.repo.category_label))
+const favoriteAria = computed(() =>
+  props.repo.is_favorite
+    ? t('repo.favoriteRemoveAria', { name: props.repo.full_name })
+    : t('repo.favoriteAddAria', { name: props.repo.full_name }),
+)
+const githubAria = computed(() => t('repo.viewOnGitHubAria', { name: props.repo.full_name }))
 </script>
 
 <template>
@@ -32,21 +50,21 @@ const forksText = computed(() => formatCompact(props.repo.forks))
           <span class="repo-owner">{{ repo.owner }}/</span><span class="repo-name">{{ repo.name }}</span>
         </a>
         <div class="repo-badges">
-          <span class="badge" :class="`badge-type type-${repo.resource_type}`">{{ repo.resource_type_label }}</span>
-          <span class="badge badge-cat">{{ repo.category_label }}</span>
-          <span v-if="repo.archived" class="badge badge-archived">已归档</span>
+          <span class="badge" :class="`badge-type type-${repo.resource_type}`">{{ typeLabel }}</span>
+          <span class="badge badge-cat">{{ categoryLabel }}</span>
+          <span v-if="repo.archived" class="badge badge-archived">{{ t('repo.archived') }}</span>
           <span v-if="repo.is_fork" class="badge badge-fork">Fork</span>
-          <span v-if="repo.invalidated_at" class="badge badge-invalid" title="上游仓库已不可访问；仅因收藏而保留">已失效</span>
+          <span v-if="repo.invalidated_at" class="badge badge-invalid" :title="t('repo.invalidTitle')">{{ t('repo.invalid') }}</span>
         </div>
       </div>
     </header>
 
     <p class="repo-desc" :class="{ 'is-empty': !repo.description }">
-      {{ repo.description || '暂无项目简介' }}
+      {{ repo.description || t('repo.noDescription') }}
     </p>
 
-    <div v-if="repo.topics.length" class="topic-list" aria-label="主题标签">
-      <span v-for="t in visibleTopics" :key="t" class="topic">#{{ t }}</span>
+    <div v-if="repo.topics.length" class="topic-list" :aria-label="t('repo.topicsAria')">
+      <span v-for="topic in visibleTopics" :key="topic" class="topic">#{{ topic }}</span>
       <span v-if="moreTopics > 0" class="topic topic-more" :title="repo.topics.slice(4).join(', ')">+{{ moreTopics }}</span>
     </div>
 
@@ -62,7 +80,7 @@ const forksText = computed(() => formatCompact(props.repo.forks))
       <span v-if="repo.language" class="meta-item">
         <i class="lang-dot" :style="{ backgroundColor: languageColor(repo.language) }"></i>{{ repo.language }}
       </span>
-      <span v-if="repo.license" class="meta-item" :title="'许可证: ' + (repo.license === 'Other' ? '其他许可证（GitHub 未识别为常见 SPDX 许可证）' : repo.license)">{{ repo.license === 'Other' ? '其他许可证' : repo.license }}</span>
+      <span v-if="repo.license" class="meta-item" :title="licenseTitle">{{ licenseDisplay }}</span>
       <span class="meta-item meta-updated" :title="[pushedTitle, reviewTitle].filter(Boolean).join(' · ')" :class="{ 'is-invalidated': !!repo.invalidated_at }">{{ updatedText }}</span>
     </div>
 
@@ -72,7 +90,7 @@ const forksText = computed(() => formatCompact(props.repo.forks))
         class="fav-btn"
         :class="{ active: repo.is_favorite }"
         :aria-pressed="repo.is_favorite"
-        :aria-label="repo.is_favorite ? '取消收藏 ' + repo.full_name : '收藏 ' + repo.full_name"
+        :aria-label="favoriteAria"
         @click="$emit('toggle-favorite', repo)"
       >
         <svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
@@ -84,10 +102,10 @@ const forksText = computed(() => formatCompact(props.repo.forks))
             stroke-linejoin="round"
           />
         </svg>
-        <span>{{ repo.is_favorite ? '已收藏' : '收藏' }}</span>
+        <span>{{ repo.is_favorite ? t('repo.favoriteAdded') : t('repo.favoriteAdd') }}</span>
       </button>
-      <a class="github-btn" :href="repo.html_url" target="_blank" rel="noopener noreferrer" :aria-label="'在 GitHub 查看 ' + repo.full_name">
-        <span>在 GitHub 查看</span>
+      <a class="github-btn" :href="repo.html_url" target="_blank" rel="noopener noreferrer" :aria-label="githubAria">
+        <span>{{ t('repo.viewOnGitHub') }}</span>
         <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </a>
     </footer>

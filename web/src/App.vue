@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watchEffect } from 'vue'
 import RepoCard from './components/RepoCard.vue'
 import LoginView from './components/LoginView.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
@@ -19,6 +19,16 @@ import {
 } from './api'
 import type { ArchivedKey, ForkKey, Meta, QueryState, Repo, SessionInfo, SortKey, SyncRun, SyncStatusResponse } from './types'
 import { formatBytes, formatDateTime } from './format'
+import {
+  categoryText,
+  errorText,
+  licenseFacetText,
+  locale,
+  resourceTypeText,
+  t,
+  toggleLocale,
+  type MessageKey,
+} from './i18n'
 
 type Phase = 'boot' | 'login' | 'local-token' | 'ready' | 'shutting' | 'shutdown'
 type ToastType = 'info' | 'success' | 'error'
@@ -28,7 +38,7 @@ interface Toast {
   message: string
 }
 interface QuickFilter {
-  label: string
+  labelKey: MessageKey
   key: 'category' | 'resource_type'
   value: string
 }
@@ -57,14 +67,14 @@ const DEFAULT_QUERY: QueryState = {
 }
 
 const QUICK_FILTERS: QuickFilter[] = [
-  { label: 'MCP 服务', key: 'resource_type', value: 'mcp' },
-  { label: 'Agent 智能体', key: 'resource_type', value: 'agent' },
-  { label: '机器人', key: 'category', value: 'robotics' },
-  { label: '嵌入式', key: 'category', value: 'embedded' },
-  { label: '系统与网络', key: 'category', value: 'systems' },
-  { label: '工业工程', key: 'category', value: 'engineering' },
-  { label: 'GIS 测绘', key: 'category', value: 'gis' },
-  { label: '开发工具', key: 'category', value: 'devtools' },
+  { labelKey: 'quick.mcp', key: 'resource_type', value: 'mcp' },
+  { labelKey: 'quick.agent', key: 'resource_type', value: 'agent' },
+  { labelKey: 'quick.robotics', key: 'category', value: 'robotics' },
+  { labelKey: 'quick.embedded', key: 'category', value: 'embedded' },
+  { labelKey: 'quick.systems', key: 'category', value: 'systems' },
+  { labelKey: 'quick.engineering', key: 'category', value: 'engineering' },
+  { labelKey: 'quick.gis', key: 'category', value: 'gis' },
+  { labelKey: 'quick.devtools', key: 'category', value: 'devtools' },
 ]
 
 function parseQueryFromURL(): QueryState {
@@ -158,30 +168,31 @@ const activeFilterCount = computed(() => {
 })
 
 const summaryPrimary = computed(() => {
-  if (loading.value && repos.value.length === 0) return '正在检索…'
-  return `共 ${total.value.toLocaleString()} 个项目`
+  if (loading.value && repos.value.length === 0) return t('results.searching')
+  return t('results.total', { total: total.value.toLocaleString() })
 })
 
 const summarySecondary = computed(() => {
   if (total.value === 0 || totalPages.value === 0) return ''
   const start = (query.page - 1) * query.page_size + 1
   const end = Math.min(total.value, query.page * query.page_size)
-  const qPart = query.q.trim() ? ` · 搜索“${query.q.trim()}”` : ''
-  return `第 ${start}–${end} 个 · 第 ${query.page} / ${totalPages.value} 页${qPart}`
+  const base = t('results.range', { start, end, page: query.page, pages: totalPages.value })
+  const q = query.q.trim()
+  return q ? base + t('results.searchFor', { query: q }) : base
 })
 
 const lastSyncText = computed(() => {
   const successIso = meta.value?.last_success?.finished_at || syncState.lastSuccess?.finished_at || ''
   if (successIso) return formatDateTime(successIso)
   const seed = meta.value?.seed_generated_at || ''
-  if (seed) return `内置种子快照（${formatDateOnly(seed)}），尚未在线同步`
-  return '尚未同步'
+  if (seed) return t('results.seedSnapshot', { date: formatDateOnly(seed) })
+  return t('results.notSynced')
 })
 
 const lastAttemptText = computed(() => {
   const run = syncState.run || meta.value?.last_sync
   if (!run || run.status === 'success' || run.status === 'running' || !run.finished_at) return ''
-  return `最近尝试：${formatDateTime(run.finished_at)}（${statusLabel(run.status)}）`
+  return t('results.lastAttempt', { date: formatDateTime(run.finished_at), status: statusLabel(run.status) })
 })
 
 function formatDateOnly(iso: string): string {
@@ -191,11 +202,14 @@ function formatDateOnly(iso: string): string {
 }
 
 const storageBlocked = computed(() => !!meta.value?.storage?.blocked)
-const storageGuardText = computed(() => meta.value?.storage?.block_reason || '存储空间已超过预算，已暂停写入与同步；请执行存储维护。')
+const storageGuardText = computed(() => {
+  if (locale.value === 'en') return t('storage.guardFallback')
+  return meta.value?.storage?.block_reason || t('storage.guardFallback')
+})
 
 const maintenanceLabel = computed(() => {
-  if (maintenanceBusy.value || meta.value?.maintenance_running) return '维护中…'
-  return '存储维护'
+  if (maintenanceBusy.value || meta.value?.maintenance_running) return t('header.maintenanceBusy')
+  return t('header.maintenance')
 })
 
 const syncPercent = computed(() => {
@@ -205,11 +219,21 @@ const syncPercent = computed(() => {
 })
 
 const syncButtonLabel = computed(() => {
-  if (!syncState.running) return '同步数据'
+  if (!syncState.running) return t('header.syncButton')
   const run = syncState.run
-  if (run && run.queries_total > 0) return `同步中 ${run.queries_done}/${run.queries_total}`
-  return '同步中…'
+  if (run && run.queries_total > 0) return t('header.syncProgress', { done: run.queries_done, total: run.queries_total })
+  return t('header.syncBusyShort')
 })
+
+const categoryOptions = computed(() =>
+  categories.value.map((c) => ({ ...c, displayLabel: categoryText(c.value, c.label) })),
+)
+const resourceTypeOptions = computed(() =>
+  resourceTypes.value.map((r) => ({ ...r, displayLabel: resourceTypeText(r.value, r.label) })),
+)
+const licenseOptions = computed(() =>
+  licenses.value.map((l) => ({ ...l, displayLabel: licenseFacetText(l.value, l.label) })),
+)
 
 const pageNumbers = computed<(number | 'gap')[]>(() => {
   const tp = totalPages.value
@@ -229,7 +253,7 @@ const pageNumbers = computed<(number | 'gap')[]>(() => {
 
 const dbUsageText = computed(() => {
   if (!meta.value) return ''
-  return `${formatBytes(meta.value.db_bytes)} / 软上限 ${formatBytes(meta.value.db_soft_limit_bytes)}`
+  return t('footer.dbUsage', { db: formatBytes(meta.value.db_bytes), limit: formatBytes(meta.value.db_soft_limit_bytes) })
 })
 
 let listAbort: AbortController | undefined
@@ -284,7 +308,7 @@ async function loadMeta(silent = false): Promise<void> {
       await handleUnauthorized()
       return
     }
-    if (!silent) addToast('error', err instanceof Error ? err.message : '读取元数据失败')
+    if (!silent) addToast('error', errorText(err, 'error.loadMeta'))
   }
 }
 
@@ -313,7 +337,7 @@ async function loadRepos(opts: { silent?: boolean } = {}): Promise<void> {
       await handleUnauthorized()
       return
     }
-    listError.value = err instanceof Error ? err.message : '加载项目失败'
+    listError.value = errorText(err, 'error.loadRepos')
   } finally {
     if (seq === listSeq) loading.value = false
   }
@@ -415,7 +439,12 @@ async function toggleFavorite(repo: Repo): Promise<void> {
     if (meta.value) {
       meta.value.favorite_count = Math.max(0, meta.value.favorite_count + (res.is_favorite ? 1 : -1))
     }
-    addToast('success', res.is_favorite ? `已收藏 ${repo.full_name}` : `已取消收藏 ${repo.full_name}`)
+    addToast(
+      'success',
+      res.is_favorite
+        ? t('toast.favoriteAdded', { name: repo.full_name })
+        : t('toast.favoriteRemoved', { name: repo.full_name }),
+    )
     if (query.favorite && !res.is_favorite) {
       await loadRepos({ silent: true })
       void loadMeta(true)
@@ -425,7 +454,7 @@ async function toggleFavorite(repo: Repo): Promise<void> {
       await handleUnauthorized()
       return
     }
-    addToast('error', err instanceof Error ? err.message : '更新收藏失败')
+    addToast('error', errorText(err, 'error.favorite'))
   } finally {
     favPending.delete(repo.id)
   }
@@ -448,13 +477,13 @@ function ensureSyncPolling(): void {
 function statusLabel(status: string): string {
   switch (status) {
     case 'success':
-      return '成功'
+      return t('sync.statusSuccess')
     case 'partial':
-      return '部分成功'
+      return t('sync.statusPartial')
     case 'failed':
-      return '失败'
+      return t('sync.statusFailed')
     case 'running':
-      return '进行中'
+      return t('sync.statusRunning')
     default:
       return status
   }
@@ -486,9 +515,10 @@ async function pollSync(): Promise<void> {
     await loadRepos({ silent: true })
     if (run) {
       if (run.status === 'success') {
-        addToast('success', `同步完成：新增 ${run.repos_new} 个，更新 ${run.repos_upserted} 个`)
+        addToast('success', t('sync.complete', { new: run.repos_new, updated: run.repos_upserted }))
       } else {
-        addToast('info', `同步结束（${statusLabel(run.status)}）${run.error_message ? '：' + run.error_message : ''}`)
+        const error = run.error_message ? (locale.value === 'en' ? '' : '：' + run.error_message) : ''
+        addToast('info', t('sync.finished', { status: statusLabel(run.status), error }))
       }
     }
   }
@@ -501,13 +531,13 @@ async function triggerSync(): Promise<void> {
     syncState.running = true
     await refreshSyncStatus()
     ensureSyncPolling()
-    addToast('info', '已开始同步 GitHub 项目，完成后会自动刷新列表')
+    addToast('info', t('sync.started'))
   } catch (err) {
     if (err instanceof ApiError) {
       if (err.status === 409) {
         syncState.running = true
         ensureSyncPolling()
-        addToast('info', '已有同步任务正在运行')
+        addToast('info', t('sync.alreadyRunning'))
         return
       }
       if (err.status === 401) {
@@ -515,7 +545,7 @@ async function triggerSync(): Promise<void> {
         return
       }
     }
-    addToast('error', err instanceof Error ? err.message : '启动同步失败')
+    addToast('error', errorText(err, 'error.startSync'))
   }
 }
 
@@ -524,12 +554,21 @@ async function triggerMaintenance(): Promise<void> {
   maintenanceBusy.value = true
   try {
     const rep = await runMaintenance()
+    const removed = rep.repos_trimmed + rep.soft_limit_removed
     if (rep.status === 'blocked') {
-      addToast('error', `存储仍超过预算：${rep.block_reason || '请检查数据目录中的备份/日志等文件'}`)
+      const reason = locale.value === 'en' ? t('maintenance.reasonFallback') : rep.block_reason || t('maintenance.reasonFallback')
+      addToast('error', t('maintenance.blocked', { reason }))
     } else if (rep.status === 'warning') {
-      addToast('info', `维护完成（有提醒）：清理 ${rep.repos_trimmed + rep.soft_limit_removed} 条记录，当前占用 ${formatBytes(rep.total_bytes_after)}`)
+      addToast('info', t('maintenance.warning', { removed, bytes: formatBytes(rep.total_bytes_after) }))
     } else {
-      addToast('success', `维护完成：清理 ${rep.repos_trimmed + rep.soft_limit_removed} 条记录，当前占用 ${formatBytes(rep.total_bytes_after)} / 预算 ${formatBytes(rep.budget_bytes)}`)
+      addToast(
+        'success',
+        t('maintenance.success', {
+          removed,
+          bytes: formatBytes(rep.total_bytes_after),
+          budget: formatBytes(rep.budget_bytes),
+        }),
+      )
     }
     await Promise.all([loadMeta(true), loadRepos({ silent: true }), refreshSyncStatus()])
   } catch (err) {
@@ -537,7 +576,7 @@ async function triggerMaintenance(): Promise<void> {
       await handleUnauthorized()
       return
     }
-    addToast('error', err instanceof Error ? err.message : '维护失败')
+    addToast('error', errorText(err, 'error.maintenance'))
   } finally {
     maintenanceBusy.value = false
   }
@@ -561,11 +600,7 @@ async function boot(): Promise<void> {
     const mode = await probeAuthMode()
     phase.value = mode === 'server' ? 'login' : 'local-token'
   } catch (err) {
-    if (err instanceof ApiError && err.status === 0) {
-      bootError.value = err.message
-    } else {
-      bootError.value = err instanceof Error ? err.message : '启动失败'
-    }
+    bootError.value = errorText(err, 'error.boot')
     phase.value = 'local-token'
   }
 }
@@ -581,7 +616,7 @@ async function doLogout(): Promise<void> {
     await logout()
   } catch (err) {
     if (!(err instanceof ApiError && err.status === 401)) {
-      addToast('error', err instanceof Error ? err.message : '退出登录失败')
+      addToast('error', errorText(err, 'error.logout'))
     }
   }
   confirmLogoutOpen.value = false
@@ -605,9 +640,14 @@ async function doShutdown(): Promise<void> {
   } catch (err) {
     shutdownBusy.value = false
     confirmShutdownOpen.value = false
-    addToast('error', err instanceof Error ? err.message : '退出应用失败')
+    addToast('error', errorText(err, 'error.shutdown'))
   }
 }
+
+watchEffect(() => {
+  document.title = t('app.title')
+  document.documentElement.lang = locale.value === 'zh' ? 'zh-CN' : 'en'
+})
 
 onMounted(() => {
   void boot()
@@ -629,7 +669,7 @@ onBeforeUnmount(() => {
       <div class="center-card">
         <span class="spinner spinner-lg" aria-hidden="true"></span>
         <h1>OpenAtlas</h1>
-        <p>正在连接本地服务…</p>
+        <p>{{ t('boot.connecting') }}</p>
       </div>
     </main>
 
@@ -639,20 +679,25 @@ onBeforeUnmount(() => {
     <!-- Local mode without a valid launch session -->
     <main v-else-if="phase === 'local-token'" class="auth-page">
       <section class="auth-card">
-        <div class="auth-brand">
-          <span class="brand-mark brand-mark-lg" aria-hidden="true">
-            <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="19" fill="none" stroke="currentColor" stroke-width="3.5"/><ellipse cx="32" cy="32" rx="8.5" ry="19" fill="none" stroke="currentColor" stroke-width="3.5"/><path d="M13 32h38M17 22h30M17 42h30" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>
-          </span>
-          <div>
-            <h1>请从桌面程序打开</h1>
-            <p class="auth-sub">本地模式需要启动令牌</p>
+        <div class="auth-top">
+          <div class="auth-brand">
+            <span class="brand-mark brand-mark-lg" aria-hidden="true">
+              <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="19" fill="none" stroke="currentColor" stroke-width="3.5"/><ellipse cx="32" cy="32" rx="8.5" ry="19" fill="none" stroke="currentColor" stroke-width="3.5"/><path d="M13 32h38M17 22h30M17 42h30" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>
+            </span>
+            <div>
+              <h1>{{ t('local.title') }}</h1>
+              <p class="auth-sub">{{ t('local.sub') }}</p>
+            </div>
           </div>
+          <button type="button" class="lang-inline-btn" :aria-label="t('lang.switchAria')" data-testid="language-toggle" @click="toggleLocale">
+            {{ t('lang.button') }}
+          </button>
         </div>
         <p class="token-hint">
-          {{ bootError || '当前页面缺少有效的本地会话。请双击 OpenAtlas 启动程序，它会自动打开已授权的页面。' }}
+          {{ bootError || t('local.hint') }}
         </p>
-        <button class="primary-btn auth-submit" type="button" @click="boot">重新检测</button>
-        <p class="auth-note">本地模式只监听 127.0.0.1，且每次启动都会生成新的随机令牌；请勿从其他设备访问本页面。</p>
+        <button class="primary-btn auth-submit" type="button" @click="boot">{{ t('local.checkAgain') }}</button>
+        <p class="auth-note">{{ t('local.note') }}</p>
       </section>
     </main>
 
@@ -663,8 +708,8 @@ onBeforeUnmount(() => {
         <span v-else class="shutdown-check" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </span>
-        <h1>{{ phase === 'shutting' ? '正在安全退出…' : 'OpenAtlas 已安全退出' }}</h1>
-        <p>{{ phase === 'shutting' ? '正在保存数据并关闭本机服务' : '本机服务已停止，可以关闭此浏览器页面。' }}</p>
+        <h1>{{ phase === 'shutting' ? t('shutdown.shuttingTitle') : t('shutdown.doneTitle') }}</h1>
+        <p>{{ phase === 'shutting' ? t('shutdown.shuttingText') : t('shutdown.doneText') }}</p>
       </div>
     </main>
 
@@ -672,46 +717,50 @@ onBeforeUnmount(() => {
     <template v-else>
       <header class="topbar">
         <div class="topbar-inner">
-          <a class="brand" href="/" aria-label="OpenAtlas 首页" @click.prevent="resetFilters">
+          <a class="brand" href="/" :aria-label="t('brand.homeAria')" @click.prevent="resetFilters">
             <span class="brand-mark" aria-hidden="true">
               <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="19" fill="none" stroke="currentColor" stroke-width="4"/><ellipse cx="32" cy="32" rx="8.5" ry="19" fill="none" stroke="currentColor" stroke-width="4"/><path d="M13 32h38M17 22h30M17 42h30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>
             </span>
-            <span class="brand-text">OpenAtlas<span class="brand-sub">开源项目图谱</span></span>
+            <span class="brand-text">OpenAtlas<span class="brand-sub">{{ t('brand.sub') }}</span></span>
           </a>
           <div class="topbar-actions">
             <span v-if="syncState.running" class="sync-progress" aria-live="polite">{{ syncButtonLabel }}</span>
+            <button type="button" class="top-btn lang-btn" :aria-label="t('lang.switchAria')" data-testid="language-toggle" @click="toggleLocale">
+              <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 12h17M12 3c2.8 2.6 4.2 5.6 4.2 9s-1.4 6.4-4.2 9c-2.8-2.6-4.2-5.6-4.2-9S9.2 5.6 12 3z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+              <span>{{ t('lang.button') }}</span>
+            </button>
             <button type="button" class="top-btn" :disabled="syncState.running || maintenanceBusy || meta?.maintenance_running" data-testid="maintenance-button" @click="triggerMaintenance">
               <svg viewBox="0 0 24 24" class="icon" :class="{ spin: maintenanceBusy || meta?.maintenance_running }" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
               <span>{{ maintenanceLabel }}</span>
             </button>
             <button type="button" class="top-btn" :disabled="syncState.running || maintenanceBusy || meta?.maintenance_running || meta?.features.can_sync === false" data-testid="sync-button" @click="triggerSync">
               <svg viewBox="0 0 24 24" class="icon" :class="{ spin: syncState.running }" aria-hidden="true"><path d="M20 12a8 8 0 10-2.6 5.9M20 5v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>{{ syncState.running ? '同步中' : '同步数据' }}</span>
+              <span>{{ syncState.running ? t('header.syncButtonBusy') : t('header.syncButton') }}</span>
             </button>
             <button v-if="meta?.features.local_shutdown" type="button" class="top-btn top-btn-quit" data-testid="shutdown-button" @click="confirmShutdownOpen = true">
               <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 3v9M6.3 6.8a8 8 0 1011.4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-              <span>退出应用</span>
+              <span>{{ t('header.exitApp') }}</span>
             </button>
             <button v-else type="button" class="top-btn" data-testid="logout-button" @click="confirmLogoutOpen = true">
               <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>退出登录</span>
+              <span>{{ t('header.signOut') }}</span>
             </button>
           </div>
         </div>
-        <div v-if="syncState.running" class="sync-bar" role="progressbar" aria-label="同步进度" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="syncPercent">
+        <div v-if="syncState.running" class="sync-bar" role="progressbar" :aria-label="t('header.syncAria')" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="syncPercent">
           <div class="sync-bar-fill" :style="{ width: syncPercent + '%' }"></div>
         </div>
       </header>
 
       <main class="page">
         <div v-if="storageBlocked" class="error-banner storage-banner" role="alert" data-testid="storage-blocked-banner">
-          <span><strong>写入保护已启用：</strong>{{ storageGuardText }}</span>
-          <button type="button" class="ghost-btn" :disabled="maintenanceBusy || syncState.running" @click="triggerMaintenance">立即清理与维护</button>
+          <span><strong>{{ t('storage.writeProtection') }}</strong>{{ storageGuardText }}</span>
+          <button type="button" class="ghost-btn" :disabled="maintenanceBusy || syncState.running" @click="triggerMaintenance">{{ t('storage.maintenanceNow') }}</button>
         </div>
         <section class="hero">
-          <div class="hero-kicker"><span class="pulse-dot"></span>免费 · 开源 · 个人自部署</div>
-          <h1>发现值得一用的<span class="grad-text">开源项目</span></h1>
-          <p class="hero-sub">汇集 GitHub 全领域项目与 AI 生态资源（MCP · Skill · Agent · Plugin · Prompt），免费离线检索，不托管、不执行任何第三方代码。</p>
+          <div class="hero-kicker"><span class="pulse-dot"></span>{{ t('hero.kicker') }}</div>
+          <h1>{{ t('hero.titleLead') }}<span class="grad-text">{{ t('hero.titleAccent') }}</span></h1>
+          <p class="hero-sub">{{ t('hero.sub') }}</p>
           <form class="search-box" role="search" @submit.prevent="submitSearch">
             <svg viewBox="0 0 24 24" class="icon search-icon" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
             <input
@@ -722,16 +771,16 @@ onBeforeUnmount(() => {
               maxlength="200"
               autocomplete="off"
               spellcheck="false"
-              placeholder="搜索项目名称、简介、语言、主题…（例如：mcp server、机器人、kubernetes）"
-              aria-label="搜索项目"
+              :placeholder="t('search.placeholder')"
+              :aria-label="t('search.aria')"
               data-testid="search-input"
               @input="onSearchInput"
             />
-            <button v-if="searchInput" type="button" class="search-clear" aria-label="清空搜索" @click="clearSearch">×</button>
-            <button type="submit" class="search-submit">搜索</button>
+            <button v-if="searchInput" type="button" class="search-clear" :aria-label="t('search.clear')" @click="clearSearch">×</button>
+            <button type="submit" class="search-submit">{{ t('search.submit') }}</button>
           </form>
           <div class="quick-filters">
-            <span class="quick-label">快速发现</span>
+            <span class="quick-label">{{ t('quick.label') }}</span>
             <button
               v-for="qf in QUICK_FILTERS"
               :key="qf.key + qf.value"
@@ -740,18 +789,18 @@ onBeforeUnmount(() => {
               :class="{ active: quickActive(qf) }"
               @click="applyQuick(qf)"
             >
-              {{ qf.label }}
+              {{ t(qf.labelKey) }}
             </button>
           </div>
         </section>
 
-        <section class="filter-panel" aria-label="筛选条件">
-          <div class="filter-row categories-row" role="group" aria-label="分类">
+        <section class="filter-panel" :aria-label="t('filters.aria')">
+          <div class="filter-row categories-row" role="group" :aria-label="t('filters.categoriesAria')">
             <button type="button" class="cat-chip" :class="{ active: query.category === '' }" @click="selectCategory('')">
-              全部<span class="chip-count">{{ meta ? meta.total_repos : '…' }}</span>
+              {{ t('common.all') }}<span class="chip-count">{{ meta ? meta.total_repos : '…' }}</span>
             </button>
             <button
-              v-for="c in categories"
+              v-for="c in categoryOptions"
               :key="c.value"
               type="button"
               class="cat-chip"
@@ -760,28 +809,28 @@ onBeforeUnmount(() => {
               :data-category="c.value"
               @click="selectCategory(c.value)"
             >
-              {{ c.label }}<span class="chip-count">{{ c.count }}</span>
+              {{ c.displayLabel }}<span class="chip-count">{{ c.count }}</span>
             </button>
           </div>
           <div class="filter-row controls-row">
             <label class="select-wrap">
-              <span class="select-label">资源类型</span>
+              <span class="select-label">{{ t('filters.resourceType') }}</span>
               <select v-model="query.resource_type" data-testid="filter-resource-type" @change="applyFilters">
-                <option value="">全部</option>
-                <option v-for="r in resourceTypes" :key="r.value" :value="r.value">{{ r.label }}（{{ r.count }}）</option>
+                <option value="">{{ t('common.all') }}</option>
+                <option v-for="r in resourceTypeOptions" :key="r.value" :value="r.value">{{ r.displayLabel }} ({{ r.count }})</option>
               </select>
             </label>
             <label class="select-wrap">
-              <span class="select-label">语言</span>
+              <span class="select-label">{{ t('filters.language') }}</span>
               <select v-model="query.language" data-testid="filter-language" @change="applyFilters">
-                <option value="">全部</option>
-                <option v-for="l in languages" :key="l.value" :value="l.value">{{ l.label || l.value }}（{{ l.count }}）</option>
+                <option value="">{{ t('common.all') }}</option>
+                <option v-for="l in languages" :key="l.value" :value="l.value">{{ l.label || l.value }} ({{ l.count }})</option>
               </select>
             </label>
             <label class="select-wrap">
-              <span class="select-label">Stars</span>
+              <span class="select-label">{{ t('filters.stars') }}</span>
               <select v-model.number="query.min_stars" @change="applyFilters">
-                <option :value="0">不限</option>
+                <option :value="0">{{ t('common.any') }}</option>
                 <option :value="100">≥ 100</option>
                 <option :value="1000">≥ 1,000</option>
                 <option :value="5000">≥ 5,000</option>
@@ -789,45 +838,45 @@ onBeforeUnmount(() => {
               </select>
             </label>
             <label class="select-wrap">
-              <span class="select-label">更新时间</span>
+              <span class="select-label">{{ t('filters.updated') }}</span>
               <select v-model.number="query.updated_days" @change="applyFilters">
-                <option :value="0">不限</option>
-                <option :value="7">近 7 天</option>
-                <option :value="30">近 30 天</option>
-                <option :value="90">近 90 天</option>
-                <option :value="365">近 1 年</option>
+                <option :value="0">{{ t('common.any') }}</option>
+                <option :value="7">{{ t('filters.updated7') }}</option>
+                <option :value="30">{{ t('filters.updated30') }}</option>
+                <option :value="90">{{ t('filters.updated90') }}</option>
+                <option :value="365">{{ t('filters.updated365') }}</option>
               </select>
             </label>
             <label class="select-wrap">
-              <span class="select-label">许可证</span>
+              <span class="select-label">{{ t('filters.license') }}</span>
               <select v-model="query.license" data-testid="filter-license" @change="applyFilters">
-                <option value="">全部</option>
-                <option v-for="l in licenses" :key="l.value" :value="l.value">{{ l.label || l.value }}（{{ l.count }}）</option>
+                <option value="">{{ t('common.all') }}</option>
+                <option v-for="l in licenseOptions" :key="l.value" :value="l.value">{{ l.displayLabel }} ({{ l.count }})</option>
               </select>
             </label>
             <label class="select-wrap">
-              <span class="select-label">Fork</span>
+              <span class="select-label">{{ t('filters.fork') }}</span>
               <select v-model="query.fork" data-testid="filter-fork" @change="applyFilters">
-                <option value="exclude">排除 Fork</option>
-                <option value="include">包含 Fork</option>
-                <option value="only">仅 Fork</option>
+                <option value="exclude">{{ t('filters.forkExclude') }}</option>
+                <option value="include">{{ t('filters.forkInclude') }}</option>
+                <option value="only">{{ t('filters.forkOnly') }}</option>
               </select>
             </label>
             <label class="select-wrap">
-              <span class="select-label">归档状态</span>
+              <span class="select-label">{{ t('filters.archived') }}</span>
               <select v-model="query.archived" @change="applyFilters">
-                <option value="exclude">排除归档</option>
-                <option value="include">包含归档</option>
-                <option value="only">仅归档</option>
+                <option value="exclude">{{ t('filters.archivedExclude') }}</option>
+                <option value="include">{{ t('filters.archivedInclude') }}</option>
+                <option value="only">{{ t('filters.archivedOnly') }}</option>
               </select>
             </label>
             <label class="select-wrap">
-              <span class="select-label">排序</span>
+              <span class="select-label">{{ t('filters.sort') }}</span>
               <select v-model="query.sort" data-testid="sort-select" @change="applyFilters">
-                <option value="relevance">相关度</option>
-                <option value="stars">Star 最多</option>
-                <option value="pushed">最近更新</option>
-                <option value="name">名称 A–Z</option>
+                <option value="relevance">{{ t('filters.sortRelevance') }}</option>
+                <option value="stars">{{ t('filters.sortStars') }}</option>
+                <option value="pushed">{{ t('filters.sortPushed') }}</option>
+                <option value="name">{{ t('filters.sortName') }}</option>
               </select>
             </label>
             <button
@@ -839,11 +888,11 @@ onBeforeUnmount(() => {
               @click="toggleFavoriteFilter"
             >
               <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 20.4l-1.45-1.32C5.4 14.36 2.5 11.72 2.5 8.5 2.5 5.9 4.54 4 7.1 4c1.5 0 2.95.7 3.9 1.82C11.95 4.7 13.4 4 14.9 4 17.46 4 19.5 5.9 19.5 8.5c0 3.22-2.9 5.86-8.05 10.58L12 20.4z" :fill="query.favorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-              <span>我的收藏</span>
+              <span>{{ t('filters.favorites') }}</span>
               <span class="chip-count">{{ meta ? meta.favorite_count : 0 }}</span>
             </button>
             <button v-if="activeFilterCount > 0" type="button" class="reset-btn" @click="resetFilters">
-              重置筛选<span class="reset-count">{{ activeFilterCount }}</span>
+              {{ t('filters.reset') }}<span class="reset-count">{{ activeFilterCount }}</span>
             </button>
           </div>
         </section>
@@ -855,17 +904,17 @@ onBeforeUnmount(() => {
               <span v-if="summarySecondary" class="summary-secondary">{{ summarySecondary }}</span>
             </div>
             <div class="results-updated">
-              <span data-testid="last-sync-text">最近成功同步：{{ lastSyncText }}</span>
+              <span data-testid="last-sync-text">{{ t('results.lastSyncPrefix') }}{{ lastSyncText }}</span>
               <span v-if="lastAttemptText" class="summary-secondary" data-testid="last-attempt-text">{{ lastAttemptText }}</span>
             </div>
           </div>
 
           <div v-if="listError" class="error-banner" role="alert">
             <span>{{ listError }}</span>
-            <button type="button" class="ghost-btn" @click="loadRepos()">重试</button>
+            <button type="button" class="ghost-btn" @click="loadRepos()">{{ t('results.retry') }}</button>
           </div>
 
-          <div v-if="loading && repos.length === 0" class="repo-grid" aria-label="正在加载项目">
+          <div v-if="loading && repos.length === 0" class="repo-grid" :aria-label="t('results.loadingAria')">
             <div v-for="n in 6" :key="n" class="repo-card skeleton-card" aria-hidden="true">
               <div class="skeleton skeleton-head"></div>
               <div class="skeleton skeleton-line"></div>
@@ -878,8 +927,8 @@ onBeforeUnmount(() => {
             <div class="repo-grid" :class="{ 'is-refreshing': loading }">
               <RepoCard v-for="repo in repos" :key="repo.id" :repo="repo" @toggle-favorite="toggleFavorite" />
             </div>
-            <nav v-if="totalPages > 1" class="pagination" aria-label="分页">
-              <button type="button" class="page-btn" :disabled="query.page <= 1 || loading" @click="goPage(query.page - 1)">上一页</button>
+            <nav v-if="totalPages > 1" class="pagination" :aria-label="t('results.paginationAria')">
+              <button type="button" class="page-btn" :disabled="query.page <= 1 || loading" @click="goPage(query.page - 1)">{{ t('results.prev') }}</button>
               <template v-for="(p, idx) in pageNumbers" :key="String(p) + '-' + idx">
                 <span v-if="p === 'gap'" class="page-gap">…</span>
                 <button
@@ -893,7 +942,7 @@ onBeforeUnmount(() => {
                   {{ p }}
                 </button>
               </template>
-              <button type="button" class="page-btn" :disabled="query.page >= totalPages || loading" @click="goPage(query.page + 1)">下一页</button>
+              <button type="button" class="page-btn" :disabled="query.page >= totalPages || loading" @click="goPage(query.page + 1)">{{ t('results.next') }}</button>
             </nav>
           </template>
 
@@ -901,25 +950,25 @@ onBeforeUnmount(() => {
             <div class="empty-icon" aria-hidden="true">
               <svg viewBox="0 0 64 64"><circle cx="28" cy="28" r="16" fill="none" stroke="currentColor" stroke-width="3"/><path d="M40 40l12 12" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
             </div>
-            <h2>{{ meta && meta.total_repos === 0 ? '目录还是空的' : '没有找到匹配的项目' }}</h2>
-            <p>{{ meta && meta.total_repos === 0 ? '点击“同步数据”从 GitHub 获取项目，或等待后台定时同步完成。' : '试试减少关键词、放宽筛选条件，或按 Star 数量排序浏览全部项目。' }}</p>
+            <h2>{{ meta && meta.total_repos === 0 ? t('results.emptyCatalogTitle') : t('results.emptyMatchTitle') }}</h2>
+            <p>{{ meta && meta.total_repos === 0 ? t('results.emptyCatalogText') : t('results.emptyMatchText') }}</p>
             <div class="empty-actions">
-              <button v-if="activeFilterCount > 0" type="button" class="primary-btn" @click="resetFilters">清空筛选条件</button>
-              <button v-if="meta && meta.total_repos === 0" type="button" class="primary-btn" :disabled="syncState.running" @click="triggerSync">立即同步数据</button>
+              <button v-if="activeFilterCount > 0" type="button" class="primary-btn" @click="resetFilters">{{ t('results.clearFilters') }}</button>
+              <button v-if="meta && meta.total_repos === 0" type="button" class="primary-btn" :disabled="syncState.running" @click="triggerSync">{{ t('results.syncNow') }}</button>
             </div>
           </div>
         </section>
 
         <footer class="footer">
           <div class="footer-main">
-            <span class="footer-brand">OpenAtlas <span class="footer-ver">v{{ meta?.version || session?.version || '1.0.0' }}</span></span>
-            <span>免费开源 · 数据来自 GitHub 公共 API · 不托管、不执行、不测试任何第三方项目</span>
+            <span class="footer-brand">OpenAtlas <span class="footer-ver">v{{ meta?.version || session?.version || '1.1.0' }}</span></span>
+            <span>{{ t('footer.tagline') }}</span>
           </div>
           <div v-if="meta" class="footer-meta">
-            <span data-testid="storage-usage">数据占用 {{ formatBytes(meta.storage.total_bytes) }} / 总预算 {{ formatBytes(meta.storage.budget_bytes) }}</span>
-            <span>数据库 {{ dbUsageText }}</span>
-            <span>收录上限 {{ meta.max_repos.toLocaleString() }} 个项目</span>
-            <span>{{ meta.mode === 'local' ? '本地模式 · 仅本机可访问' : '服务器模式 · 远程安全访问' }}</span>
+            <span data-testid="storage-usage">{{ t('footer.storageUsage', { used: formatBytes(meta.storage.total_bytes), budget: formatBytes(meta.storage.budget_bytes) }) }}</span>
+            <span>{{ t('footer.database', { usage: dbUsageText }) }}</span>
+            <span>{{ t('footer.limit', { count: meta.max_repos.toLocaleString() }) }}</span>
+            <span>{{ meta.mode === 'local' ? t('footer.localMode') : t('footer.serverMode') }}</span>
           </div>
         </footer>
       </main>
@@ -927,9 +976,9 @@ onBeforeUnmount(() => {
 
     <ConfirmDialog
       :open="confirmShutdownOpen"
-      title="退出 OpenAtlas？"
-      message="退出后本机服务将安全停止，收藏与设置已保存在本机。退出完成后可关闭此浏览器页面。"
-      confirm-label="退出应用"
+      :title="t('confirm.shutdownTitle')"
+      :message="t('confirm.shutdownMessage')"
+      :confirm-label="t('confirm.shutdownConfirm')"
       danger
       :busy="shutdownBusy"
       @confirm="doShutdown"
@@ -937,18 +986,18 @@ onBeforeUnmount(() => {
     />
     <ConfirmDialog
       :open="confirmLogoutOpen"
-      title="退出登录？"
-      message="将清除当前登录会话，下次访问需要重新输入管理员密码。"
-      confirm-label="退出登录"
+      :title="t('confirm.logoutTitle')"
+      :message="t('confirm.logoutMessage')"
+      :confirm-label="t('confirm.logoutConfirm')"
       @confirm="doLogout"
       @cancel="confirmLogoutOpen = false"
     />
 
     <div class="toast-stack" aria-live="polite" aria-atomic="false">
-      <div v-for="t in toasts" :key="t.id" class="toast" :class="'toast-' + t.type" role="status">
+      <div v-for="toast in toasts" :key="toast.id" class="toast" :class="'toast-' + toast.type" role="status">
         <span class="toast-dot" aria-hidden="true"></span>
-        <span class="toast-msg">{{ t.message }}</span>
-        <button type="button" class="toast-close" aria-label="关闭提示" @click="dismissToast(t.id)">×</button>
+        <span class="toast-msg">{{ toast.message }}</span>
+        <button type="button" class="toast-close" :aria-label="t('toast.dismiss')" @click="dismissToast(toast.id)">×</button>
       </div>
     </div>
   </div>
