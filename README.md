@@ -1,11 +1,35 @@
 # OpenAtlas
 
-OpenAtlas 是一款免费、开源、面向个人自部署的 GitHub 开源项目发现与目录管理工具。项目使用 **Go + SQLite + Vue** 构建，提供 Windows 桌面与 Linux 服务器两种运行模式，单二进制即可运行，不依赖外部数据库、Redis、消息队列或云端 AI 服务。
+[简体中文](README.md) · [English](README.en.md)
 
-> 当前版本：`1.0.0`（2026-12-27）
->
-> 项目主页：<https://github.com/bytelgy/OpenAtlas>  
-> 发布与下载：<https://github.com/bytelgy/OpenAtlas/releases/tag/v1.0.0>
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/bytelgy/OpenAtlas?display_name=tag&label=release)](https://github.com/bytelgy/OpenAtlas/releases/latest)
+[![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![Vue 3](https://img.shields.io/badge/Vue-3-42b883?logo=vue.js&logoColor=white)](https://vuejs.org/)
+[![SQLite](https://img.shields.io/badge/SQLite-embedded-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4c1d95)](#快速开始)
+
+**面向个人自部署的 GitHub 开源项目发现与目录管理工具：内置 5,603 个项目的离线快照，覆盖 19 个技术分类和 AI 生态资源（MCP、Skill、Agent、Plugin、Prompt 等），使用 Go + SQLite + Vue 构建，单二进制运行，数据完全掌握在自己手里。**
+
+> 当前版本：`1.0.0`（2026-12-27） · 下载与更新：[Releases](https://github.com/bytelgy/OpenAtlas/releases/latest)
+
+![OpenAtlas 首页](docs/assets/screenshot-home.png)
+
+## 为什么是 OpenAtlas
+
+GitHub 搜索适合“找某一个仓库”，但很难持续维护一份属于自己的项目目录：每次筛选条件重新来过，跨分类对比不方便，AI 生态资源也分散在大量关键词里。OpenAtlas 不是替代 GitHub，而是在 GitHub 之上加一层**可离线浏览、可组合筛选、可收藏的个人项目目录**：
+
+- **为 AI 生态资源单独建模**：除 19 个技术分类外，提供 MCP 服务、Agent 智能体、Claude Skill、Plugin、Prompt 等 6 种资源类型，分类完全由确定性规则完成，不调用 AI 或付费接口。
+- **本地优先，数据属于你**：Windows 版双击即用，数据和收藏保存在本机 `%LOCALAPPDATA%\OpenAtlas\`；Linux 服务器可用 Docker Compose 或 systemd 自部署。
+- **开箱即用，离线可检索**：预置 5,603 个 GitHub 项目的快照（80 条查询、20 个领域），首次启动导入 SQLite 后即可离线搜索、筛选和收藏。
+- **可长期维护**：按可配置间隔（默认 12 小时）从 GitHub 公开 Search API 同步，带限速重试、有界轮转复核和 1 GiB 应用数据总预算保护；同步、清理和裁剪不会删除收藏。
+- **边界清晰**：不安装、不执行、不测试所收录的第三方项目，不托管代码，运行时不需要外部数据库、Redis、消息队列或 AI 模型。
+
+### 搜索与筛选
+
+![搜索与资源类型筛选](docs/assets/screenshot-search-filter.png)
+
+支持关键词搜索、分类、资源类型、编程语言、Stars、更新时间、许可证、Fork 状态、归档状态、排序和仅看收藏；筛选条件同步到 URL，可以直接分享或收藏筛选结果链接。
 
 ## 功能特性
 
@@ -35,7 +59,7 @@ OpenAtlas 是一款免费、开源、面向个人自部署的 GitHub 开源项�
 
 ### Windows 本地模式
 
-1. 从 [Releases](https://github.com/bytelgy/OpenAtlas/releases/tag/v1.0.0) 下载 `OpenAtlas_1.0.0_Windows.zip` 并解压到普通文件夹。
+1. 从 [Releases](https://github.com/bytelgy/OpenAtlas/releases/latest) 下载 `OpenAtlas_1.0.0_Windows.zip` 并解压到普通文件夹。
 2. 双击 `OpenAtlas.exe`，程序会初始化本地数据并自动打开默认浏览器。
 3. 在页面右上角点击「退出 OpenAtlas」，或右键系统托盘图标选择退出。
 4. 数据保存在 `%LOCALAPPDATA%\OpenAtlas\`（可通过 `OPENATLAS_DATA_DIR` 覆盖）。
@@ -161,9 +185,10 @@ openatlas/
 │   └── tray/               # Windows 系统托盘
 ├── web/                    # Vue 3 前端源码与构建产物
 ├── deploy/                 # Docker、Caddy、systemd 与部署脚本
-├── docs/                   # 使用、架构、API 与安全文档
+├── docs/                   # 使用、架构、API、安全文档与界面截图
 ├── scripts/                # 种子生成与性能测试数据工具
 ├── tests/                  # E2E、安全与性能测试脚本
+├── README.en.md            # English README
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
 ├── SECURITY.md
@@ -180,10 +205,11 @@ openatlas/
 | [docs/api.md](docs/api.md) | HTTP API 说明 |
 | [docs/security-model.md](docs/security-model.md) | 威胁模型与安全设计 |
 | [deploy/README.md](deploy/README.md) | Linux 服务器部署指南 |
+| [README.en.md](README.en.md) | English README |
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request。参与开发前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+欢迎提交 Issue 与 Pull Request。参与开发前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。如果 OpenAtlas 对你有帮助，欢迎给仓库点一个 Star，让更多需要个人项目目录的人看到它。
 
 ## 安全
 
