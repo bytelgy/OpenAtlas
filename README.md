@@ -1,84 +1,84 @@
 # OpenAtlas
 
-[简体中文](README.md) · [English](README.en.md)
+[English](README.md) · [简体中文](README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/bytelgy/OpenAtlas?display_name=tag&label=release)](https://github.com/bytelgy/OpenAtlas/releases/latest)
 [![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![Vue 3](https://img.shields.io/badge/Vue-3-42b883?logo=vue.js&logoColor=white)](https://vuejs.org/)
 [![SQLite](https://img.shields.io/badge/SQLite-embedded-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4c1d95)](#快速开始)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4c1d95)](#quick-start)
 
-**面向个人自部署的 GitHub 开源项目发现与目录管理工具：内置 5,603 个项目的离线快照，覆盖 19 个技术分类和 AI 生态资源（MCP、Skill、Agent、Plugin、Prompt 等），使用 Go + SQLite + Vue 构建，单二进制运行，数据完全掌握在自己手里。**
+**A self-hosted, local-first GitHub project discovery and catalog manager for individuals. It ships with an offline snapshot of 5,603 projects across 19 technical categories and AI ecosystem resources (MCP, Skills, Agents, Plugins, Prompts, and more), built with Go + SQLite + Vue as a single binary — your catalog stays in your hands.**
 
-> 当前版本：`1.1.0`（2026-12-28） · 下载与更新：[Releases](https://github.com/bytelgy/OpenAtlas/releases/latest)
+> Current version: `1.1.0` (2026-12-28) · [Download the latest release](https://github.com/bytelgy/OpenAtlas/releases/latest)
 
-![OpenAtlas 首页](docs/assets/screenshot-home.png)
+![OpenAtlas home page](docs/assets/screenshot-home-en.png)
 
-## 为什么是 OpenAtlas
+## Why OpenAtlas
 
-GitHub 搜索适合“找某一个仓库”，但很难持续维护一份属于自己的项目目录：每次筛选条件重新来过，跨分类对比不方便，AI 生态资源也分散在大量关键词里。OpenAtlas 不是替代 GitHub，而是在 GitHub 之上加一层**可离线浏览、可组合筛选、可收藏的个人项目目录**：
+GitHub search is great for finding one specific repository, but it is not designed for maintaining a personal catalog of projects: filters reset every time, cross-category comparison is awkward, and AI ecosystem resources are scattered across many keywords. OpenAtlas does not replace GitHub — it adds a **browsable, combinable, offline-capable personal catalog layer** on top of it:
 
-- **为 AI 生态资源单独建模**：除 19 个技术分类外，提供 MCP 服务、Agent 智能体、Claude Skill、Plugin、Prompt 等 6 种资源类型，分类完全由确定性规则完成，不调用 AI 或付费接口。
-- **本地优先，数据属于你**：Windows 版双击即用，数据和收藏保存在本机 `%LOCALAPPDATA%\OpenAtlas\`；Linux 服务器可用 Docker Compose 或 systemd 自部署。
-- **开箱即用，离线可检索**：预置 5,603 个 GitHub 项目的快照（80 条查询、20 个领域），首次启动导入 SQLite 后即可离线搜索、筛选和收藏。
-- **可长期维护**：按可配置间隔（默认 12 小时）从 GitHub 公开 Search API 同步，带限速重试、有界轮转复核和 1 GiB 应用数据总预算保护；同步、清理和裁剪不会删除收藏。
-- **边界清晰**：不安装、不执行、不测试所收录的第三方项目，不托管代码，运行时不需要外部数据库、Redis、消息队列或 AI 模型。
+- **Purpose-built for AI ecosystem resources**: in addition to 19 technical categories, OpenAtlas models 6 resource types such as MCP servers, Agents, Claude Skills, Plugins, and Prompts. Classification is deterministic and never calls AI or paid APIs.
+- **Local-first, data stays yours**: the Windows build runs with a double-click and stores data and favorites in `%LOCALAPPDATA%\OpenAtlas\`. On Linux servers it can be self-hosted with Docker Compose or systemd.
+- **Useful out of the box, searchable offline**: a bundled snapshot of 5,603 GitHub projects (80 queries, 20 domains) is imported into SQLite on first launch, so search, filtering, and favorites work without a network connection.
+- **Built for long-term maintenance**: syncs from the public GitHub Search API on a configurable interval (12 hours by default), with rate-limit backoff, bounded review rotation, and a 1 GiB application data budget. Sync, pruning, and cleanup never delete favorites.
+- **Clear boundaries**: OpenAtlas does not install, execute, or test the projects it lists, does not host code, and does not require an external database, Redis, message queue, or AI model at runtime.
 
-### 搜索与筛选
+### Search and filtering
 
-![搜索与资源类型筛选](docs/assets/screenshot-search-filter.png)
+![Search and resource-type filters](docs/assets/screenshot-search-filter-en.png)
 
-支持关键词搜索、分类、资源类型、编程语言、Stars、更新时间、许可证、Fork 状态、归档状态、排序和仅看收藏；筛选条件同步到 URL，可以直接分享或收藏筛选结果链接。
+Search by keyword and filter by category, resource type, programming language, Stars, update time, license, fork status, archive status, sorting, and favorites only. Filters are synchronized to the URL, so filtered views can be shared or bookmarked.
 
-## 功能特性
+## Features
 
-- **中英双语界面**：界面自动跟随浏览器语言（简体中文或英文），也可以在顶栏手动切换；语言偏好保存在本机浏览器中。
-- **项目发现与浏览**：内置 5,603 个 GitHub 开源项目的分类快照，覆盖 AI 生态（MCP、Skill、Agent、Plugin、Prompt 等）及 20 个技术领域，首次启动即可离线使用。
-- **分类与资源类型**：19 个固定分类与 6 种资源类型，完全基于确定性规则，不调用 AI 模型或付费 API。
-- **搜索与筛选**：支持关键词、分类、资源类型、编程语言、Stars、更新时间、归档状态、Fork 状态、许可证与收藏筛选；中文短词使用 LIKE 回退，长词使用 SQLite FTS5 trigram 索引。
-- **收藏与跳转**：收藏保存在本地 SQLite 数据库，同步、清理和维护不会删除收藏；项目链接严格限定为 `https://github.com/<owner>/<repo>`。
-- **数据同步与复核**：内置 80 条 GitHub Search 查询（20 个领域），支持手动同步与可配置的定时刷新（默认 12 小时）；支持 GitHub API 限速等待与重试、失败后延迟重试，并对已收录记录进行有界轮转复核。
-- **资源预算保护**：默认应用数据总预算 1 GiB、数据库软上限 700 MiB、最多 25,000 条项目记录；预算无法回收时进入写入保护，不静默删除收藏。
-- **双模式运行**：
-  - **Windows 本地模式**：双击 `OpenAtlas.exe` 使用，仅监听 `127.0.0.1`，支持系统托盘与一次性本机登录令牌。
-  - **Linux 服务器模式**：提供 Docker Compose + Caddy 部署模板与裸机 systemd + Nginx/Caddy 部署方案，使用 Argon2id 管理员登录、CSRF 防护、安全响应头与会话管理。
-- **不做什么**：不安装、不执行、不测试所收录的第三方项目，不托管代码，也不在运行时依赖 AI 服务或付费接口。
+- **Bilingual interface**: the UI automatically follows the browser language (Simplified Chinese or English) and can be switched manually from the top bar; the preference is saved in the browser.
+- **Project discovery and browsing**: bundled catalog snapshot of 5,603 GitHub projects covering the AI ecosystem (MCP, Skills, Agents, Plugins, Prompts, and more) and 20 technical domains, ready offline on first launch.
+- **Categories and resource types**: 19 fixed categories and 6 resource types, produced by deterministic rules with no AI models or paid APIs.
+- **Search and filters**: keyword, category, resource type, language, Stars, update time, archive status, fork status, license, and favorites filters; short CJK queries fall back to `LIKE`, while longer queries use the SQLite FTS5 trigram index.
+- **Favorites and outbound links**: favorites are stored in a local SQLite database and are never removed by sync, cleanup, or maintenance. Project links are strictly limited to `https://github.com/<owner>/<repo>`.
+- **Catalog sync and review**: 80 GitHub Search queries covering 20 domains, manual sync, and configurable scheduled refresh (12 hours by default); handles GitHub API rate limits with retry/backoff, delays retries after failures, and performs bounded rotation review of existing records.
+- **Storage budget protection**: defaults to a 1 GiB total application data budget, a 700 MiB database soft limit, and a maximum of 25,000 project records. If space cannot be reclaimed, writes are blocked instead of silently deleting favorites.
+- **Two deployment modes**:
+  - **Windows local mode**: double-click `OpenAtlas.exe`; listens on `127.0.0.1` only, with a system tray icon and a one-time local login token.
+  - **Linux server mode**: Docker Compose + Caddy template and bare-metal systemd + Nginx/Caddy deployment, with Argon2id admin login, CSRF protection, security headers, and session management.
+- **What it does not do**: it does not install, execute, or test listed projects, does not host source code, and does not depend on AI services or paid APIs at runtime.
 
-## 技术栈
+## Tech stack
 
-| 模块 | 技术 |
+| Component | Technology |
 |---|---|
-| 后端 | Go 1.26，标准库 `net/http` |
-| 数据库与搜索 | SQLite（`modernc.org/sqlite`，纯 Go 无 cgo）+ FTS5 trigram |
-| 前端 | Vue 3 + TypeScript + Vite，构建产物嵌入二进制 |
-| Windows 托盘 | `github.com/getlantern/systray` |
-| 服务器反向代理 | Caddy 2（Docker Compose 模板）或 Nginx |
-| 认证 | Argon2id（服务器模式）+ 一次性本地令牌 + 会话 Cookie + CSRF Token |
+| Backend | Go 1.26, standard library `net/http` |
+| Database and search | SQLite (`modernc.org/sqlite`, pure Go, no cgo) + FTS5 trigram |
+| Frontend | Vue 3 + TypeScript + Vite; build output embedded in the binary |
+| Windows tray | `github.com/getlantern/systray` |
+| Server reverse proxy | Caddy 2 (Docker Compose template) or Nginx |
+| Authentication | Argon2id (server mode) + one-time local token + session cookie + CSRF token |
 
-## 快速开始
+## Quick start
 
-### Windows 本地模式
+### Windows (local mode)
 
-1. 从 [Releases](https://github.com/bytelgy/OpenAtlas/releases/latest) 下载 `OpenAtlas_1.1.0_Windows.zip` 并解压到普通文件夹。
-2. 双击 `OpenAtlas.exe`，程序会初始化本地数据并自动打开默认浏览器。
-3. 在页面右上角点击「退出应用」，或右键系统托盘图标选择退出。
-4. 数据保存在 `%LOCALAPPDATA%\OpenAtlas\`（可通过 `OPENATLAS_DATA_DIR` 覆盖）。
+1. Download `OpenAtlas_1.1.0_Windows.zip` from [Releases](https://github.com/bytelgy/OpenAtlas/releases/latest) and extract it to a regular folder.
+2. Double-click `OpenAtlas.exe`. It initializes local data and opens your default browser automatically.
+3. Click "Exit app" in the top-right corner of the page, or right-click the system tray icon and choose exit.
+4. Data is stored in `%LOCALAPPDATA%\OpenAtlas\` and can be overridden with `OPENATLAS_DATA_DIR`.
 
-可选命令行参数：
+Optional command-line arguments:
 
 ```text
 OpenAtlas.exe [local] [--data-dir DIR] [--port -1] [--no-browser] [--no-tray]
               [--no-scheduler] [--refresh-hours N] [--web-dir DIR]
 ```
 
-### Docker Compose 部署（Linux 服务器）
+### Docker Compose (Linux server)
 
-从 Release 的 `OpenAtlas_1.1.0_Server.zip` 解压后，在包根目录执行：
+Extract `OpenAtlas_1.1.0_Server.zip` from the release and run these commands from the package root:
 
 ```bash
 cp deploy/.env.example deploy/.env
-# 编辑 deploy/.env：设置 OPENATLAS_DOMAIN、OPENATLAS_ALLOWED_HOSTS，可选 GITHUB_TOKEN
+# Edit deploy/.env: set OPENATLAS_DOMAIN and OPENATLAS_ALLOWED_HOSTS; GITHUB_TOKEN is optional
 
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env build
 
@@ -88,108 +88,107 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm \
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
 ```
 
-浏览器访问 `https://<OPENATLAS_DOMAIN>`，使用用户名 `admin` 与设置的管理员口令登录。详细配置、备份恢复与升级步骤见 [deploy/README.md](deploy/README.md)。
+Open `https://<OPENATLAS_DOMAIN>` and sign in as `admin` with the password you set. See [deploy/README.md](deploy/README.md) for configuration, backup/restore, and upgrade details (the deployment guide is written in Chinese; the configuration variables and commands are language-neutral).
 
-### 裸机 Linux 部署
+### Bare-metal Linux
 
-使用 `deploy/setup.sh` 可自动创建系统用户、数据目录、systemd 服务及管理员口令，并按安全默认值仅监听 `127.0.0.1:8080`，由前置 Nginx 或 Caddy 终止 TLS。手工部署可使用 `deploy/openatlas.service` 作为 systemd 单元模板。完整说明见 [deploy/README.md](deploy/README.md)。
+`deploy/setup.sh` creates the system user, data directory, systemd service, and admin password, then listens only on `127.0.0.1:8080` by default so Nginx or Caddy in front can terminate TLS. For manual setups, `deploy/openatlas.service` is the systemd unit template. See [deploy/README.md](deploy/README.md) for the full guide.
 
-## 配置
+## Configuration
 
-| 环境变量 | 默认值 | 说明 |
+| Environment variable | Default | Description |
 |---|---|---|
-| `OPENATLAS_DATA_DIR` | Windows：`%LOCALAPPDATA%\OpenAtlas`；服务器：`./data` | 数据目录（数据库、备份、日志、`auth.json` 等） |
-| `OPENATLAS_LISTEN` | `127.0.0.1:8080` | 服务器模式监听地址 |
-| `OPENATLAS_ALLOWED_HOSTS` | 空 | Host 白名单，逗号分隔，支持 `*.example.com` 通配 |
-| `OPENATLAS_TRUST_PROXY` | 关闭 | 位于可信反向代理之后时启用，信任 `X-Forwarded-Proto` 等代理头 |
-| `OPENATLAS_TRUSTED_PROXY_CIDRS` | 空 | 允许注入代理头的源 IP/CIDR 列表 |
-| `OPENATLAS_COOKIE_SECURE` | 开启 | 服务器模式 Cookie `Secure` 属性；仅本机无 TLS 调试时关闭 |
-| `OPENATLAS_REFRESH_HOURS` | `12` | 自动刷新间隔（1–168 小时） |
-| `OPENATLAS_TOTAL_BUDGET_MB` | `1024` | 应用数据总预算（MiB） |
-| `OPENATLAS_DB_SOFT_LIMIT_MB` | `700` | 数据库软上限（MiB） |
-| `GITHUB_TOKEN` / `GH_TOKEN` | 空 | 可选 GitHub Token，用于提高 API 速率限制；不会写入数据库或日志 |
+| `OPENATLAS_DATA_DIR` | Windows: `%LOCALAPPDATA%\OpenAtlas`; server: `./data` | Data directory (database, backups, logs, `auth.json`, etc.) |
+| `OPENATLAS_LISTEN` | `127.0.0.1:8080` | Server listen address |
+| `OPENATLAS_ALLOWED_HOSTS` | empty | Comma-separated Host allowlist; supports `*.example.com` wildcards |
+| `OPENATLAS_TRUST_PROXY` | off | Enable behind a trusted reverse proxy to trust `X-Forwarded-Proto` and related headers |
+| `OPENATLAS_TRUSTED_PROXY_CIDRS` | empty | Source IP/CIDR allowlist permitted to supply proxy headers |
+| `OPENATLAS_COOKIE_SECURE` | on | `Secure` attribute for server-mode cookies; disable only for local no-TLS debugging |
+| `OPENATLAS_REFRESH_HOURS` | `12` | Automatic refresh interval (1–168 hours) |
+| `OPENATLAS_TOTAL_BUDGET_MB` | `1024` | Total application data budget (MiB) |
+| `OPENATLAS_DB_SOFT_LIMIT_MB` | `700` | Database soft limit (MiB) |
+| `GITHUB_TOKEN` / `GH_TOKEN` | empty | Optional GitHub token to raise API rate limits; never written to the database or logs |
 
-## 数据、备份与维护
+## Data, backup, and maintenance
 
-- Windows 数据目录默认位于 `%LOCALAPPDATA%\OpenAtlas\`，包含 `openatlas.db`、`backups/`、`logs/`、`runtime.json` 等。
-- 服务器模式在同步结束后自动执行同步记录清理、上限裁剪、预算检查、一致性备份与数据库优化；备份最多保留 3 份，预算不足时自动减少。
-- 离线维护命令：
+- On Windows, the default data directory is `%LOCALAPPDATA%\OpenAtlas\`, containing `openatlas.db`, `backups/`, `logs/`, `runtime.json`, and related files.
+- In server mode, the end of each sync runs sync-history cleanup, record-cap trimming, budget checks, a consistent backup, and database optimization. Up to 3 backups are kept, and fewer are retained when the budget is tight.
+- Offline maintenance command:
 
 ```bash
 openatlas maint --data-dir <DIR> --prune-sync --trim --vacuum --backup --integrity --optimize
 ```
 
-完整的安装、使用、维护、备份恢复、升级与卸载说明见 [docs/usage.md](docs/usage.md)。
+See [docs/usage.md](docs/usage.md) for full installation, usage, maintenance, backup/restore, upgrade, and uninstall instructions (in Chinese).
 
-## 从源码构建
+## Build from source
 
-前置依赖：Go 1.26.x、Node.js 22+（仅构建前端时需要）。
+Prerequisites: Go 1.26.x and Node.js 22+ (Node.js is only needed to rebuild the frontend).
 
 ```bash
-# 构建前端（产物输出到 web/dist，由 Go embed 嵌入二进制）
+# Build the frontend (outputs to web/dist, embedded into the Go binary)
 cd web && npm ci && npm run build && cd ..
 
-# 运行测试
+# Run tests
 go test ./... -count=1
 
-# 本机或 Linux 服务器二进制
+# Local or Linux server binary
 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o openatlas ./cmd/openatlas
 
-# Windows GUI 二进制
+# Windows GUI binary
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false \
   -ldflags="-s -w -H=windowsgui" -o OpenAtlas.exe ./cmd/openatlas
 
-# Linux amd64 二进制
+# Linux amd64 binary
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false \
   -ldflags="-s -w" -o openatlas-linux ./cmd/openatlas
 ```
 
-### 重新生成内置项目快照（可选）
+### Regenerate the bundled catalog snapshot (optional)
 
 ```bash
-# 需要可访问 api.github.com；匿名访问受 GitHub Search API 速率限制
+# Requires access to api.github.com; anonymous access is subject to GitHub Search API rate limits
 go run ./scripts/seedgen --out ./internal/app/seed/catalog.json.gz
 ```
 
-## 测试
-
-仓库包含以下测试与验证脚本：
+## Testing
 
 ```bash
 go test ./... -count=1
 
-# 端到端测试（需先准备前端构建产物及可执行文件）
+# End-to-end browser tests (requires the frontend build output and a compiled executable)
 python tests/e2e/run_e2e.py --help
 
-# 安全基线检查
+# Security baseline checks
 python tests/security/check_security.py --help
 
-# API 性能测试
+# API performance benchmark
 python tests/perf/bench_api.py --help
 ```
 
-## 项目结构
+## Project layout
 
 ```text
 openatlas/
-├── cmd/openatlas/          # 命令行入口：local / serve / passwd / maint / version
+├── cmd/openatlas/          # CLI entry points: local / serve / passwd / maint / version
 ├── internal/
-│   ├── app/                # 应用装配、生命周期、种子导入与调度器
-│   ├── classifier/         # 19 个分类与 6 种资源类型的规则分类器
-│   ├── collector/          # GitHub 同步、限速重试、轮转复核与维护任务
-│   ├── database/           # SQLite schema、迁移、FTS、查询、备份与预算控制
-│   ├── fileperm/           # 文件权限与 Windows ACL 设置
-│   ├── github/             # GitHub Search API 客户端与领域查询定义
-│   ├── logging/            # 日志轮转
-│   ├── model/              # 数据模型与 URL 校验
-│   ├── server/             # HTTP 路由、认证、会话、安全中间件与静态资源
-│   └── tray/               # Windows 系统托盘
-├── web/                    # Vue 3 前端源码与构建产物
-├── deploy/                 # Docker、Caddy、systemd 与部署脚本
-├── docs/                   # 使用、架构、API、安全文档与界面截图
-├── scripts/                # 种子生成与性能测试数据工具
-├── tests/                  # E2E、安全与性能测试脚本
-├── README.en.md            # English README
+│   ├── app/                # Application wiring, lifecycle, seed import, scheduler
+│   ├── classifier/         # Deterministic rules for 19 categories and 6 resource types
+│   ├── collector/          # GitHub sync, rate-limit retries, rotation review, maintenance
+│   ├── database/           # SQLite schema, migrations, FTS, queries, backups, budget control
+│   ├── fileperm/           # File permissions and Windows ACL handling
+│   ├── github/             # GitHub Search API client and domain query definitions
+│   ├── logging/            # Log rotation
+│   ├── model/              # Data models and URL validation
+│   ├── server/             # HTTP routes, auth, sessions, security middleware, static assets
+│   └── tray/               # Windows system tray
+├── web/                    # Vue 3 frontend source and build output
+├── deploy/                 # Docker, Caddy, systemd, and deployment scripts
+├── docs/                   # Usage, architecture, API, security docs, and screenshots
+├── scripts/                # Seed generation and benchmark data tools
+├── tests/                  # E2E, security, and performance test scripts
+├── README.md               # English README
+├── README.zh-CN.md         # Chinese README
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
 ├── SECURITY.md
@@ -197,25 +196,25 @@ openatlas/
 └── LICENSE
 ```
 
-## 文档
+## Documentation
 
-| 文档 | 说明 |
+| Document | Description |
 |---|---|
-| [docs/usage.md](docs/usage.md) | 安装、使用、配置、维护、备份恢复与卸载 |
-| [docs/architecture.md](docs/architecture.md) | 系统架构与数据模型 |
-| [docs/api.md](docs/api.md) | HTTP API 说明 |
-| [docs/security-model.md](docs/security-model.md) | 威胁模型与安全设计 |
-| [deploy/README.md](deploy/README.md) | Linux 服务器部署指南 |
-| [README.en.md](README.en.md) | English README |
+| [README.zh-CN.md](README.zh-CN.md) | Chinese README |
+| [docs/usage.md](docs/usage.md) | Installation, usage, configuration, maintenance, backup/restore, uninstall (Chinese) |
+| [docs/architecture.md](docs/architecture.md) | Architecture and data model (Chinese) |
+| [docs/api.md](docs/api.md) | HTTP API reference (Chinese) |
+| [docs/security-model.md](docs/security-model.md) | Threat model and security design (Chinese) |
+| [deploy/README.md](deploy/README.md) | Linux server deployment guide (Chinese) |
 
-## 参与贡献
+## Contributing
 
-欢迎提交 Issue 与 Pull Request。参与开发前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。如果 OpenAtlas 对你有帮助，欢迎给仓库点一个 Star，让更多需要个人项目目录的人看到它。
+Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing. If OpenAtlas is useful to you, a Star helps more people find it.
 
-## 安全
+## Security
 
-如发现安全问题，请按照 [SECURITY.md](SECURITY.md) 中的方式私下报告，不要直接公开漏洞细节。
+If you find a security issue, please report it privately as described in [SECURITY.md](SECURITY.md) instead of opening a public issue with exploit details.
 
-## 许可证
+## License
 
-OpenAtlas 使用 [MIT License](LICENSE) 开源。第三方组件声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+OpenAtlas is released under the [MIT License](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party component notices.

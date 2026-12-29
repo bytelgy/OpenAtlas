@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 ### Changed
 
 - 版本号更新为 `1.1.0`，Windows 与 Linux 构建产物、部署模板及文档同步更新。
+- 仓库默认 `README.md` 调整为英文，简体中文说明移至 `README.zh-CN.md`，方便海外访客直接了解项目。
 - 服务端返回的未知错误在英文界面下回退为本地化提示，避免中英文混杂。
 
 ## [1.0.0] - 2026-12-27
